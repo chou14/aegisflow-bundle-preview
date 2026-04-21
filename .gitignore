@@ -1,0 +1,24 @@
+.DS_Store
+
+# Never commit installed dependency directories or runtime output.
+node_modules/
+logs/
+data/
+knowledge/
+*.log
+
+# Local secrets and endpoint configuration.
+config/providers.local.json
+.env
+.env.*
+
+# Vendored upstream source trees are large and keep their own licenses.
+# Use scripts/vendor-intake.sh or documented sidecar setup to restore them locally.
+# Keep public/shared commits focused on Forge-owned code, bridges, and runbooks.
+vendor/*-source/
+vendor/hermes-source/
+
+# Runtime dependency folders that may exist inside vendored sources.
+vendor/**/node_modules/
+vendor/**/venv/
+vendor/**/.venv/

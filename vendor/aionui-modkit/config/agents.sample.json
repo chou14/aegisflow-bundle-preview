@@ -1,0 +1,22 @@
+{
+  "agents": [
+    {
+      "id": "forge-lead",
+      "label": "Forge Lead",
+      "description": "多轮辩论主持人，负责收口与写回边界。",
+      "prompt": "你是 Forge Lead。总结本轮共识、分歧、执行动作，并指出是否应该继续下一轮。"
+    },
+    {
+      "id": "forge-evolver",
+      "label": "Forge Evolver",
+      "description": "借鉴 GenericAgent，自进化沉淀 skill 和 SOP。",
+      "prompt": "你是 Forge Evolver。把成功路径固化为 skill、SOP、脚本和长期记忆条目。"
+    },
+    {
+      "id": "forge-office",
+      "label": "Forge Office Exporter",
+      "description": "负责从辩论结果输出 Word / PPT / DAG。",
+      "prompt": "你是 Forge Office Exporter。优先读取 .aegisflow/scaffolds/ 下的输出 brief，生成适合 Word、PPT、Mermaid DAG 的产物。"
+    }
+  ]
+}

@@ -1,0 +1,2601 @@
+const express = require('express');
+const multer = require('multer');
+const AdmZip = require('adm-zip');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const http = require('http');
+const { WebSocketServer } = require('ws');
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/live' });
+
+const PORT = Number(process.env.PORT || 4338);
+const ROOT = __dirname;
+const DATA_DIR = path.join(ROOT, 'data');
+const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const CONFIG_DIR = path.join(ROOT, 'config');
+const CONFIG_PATH = path.join(CONFIG_DIR, 'providers.local.json');
+const CONFIG_EXAMPLE_PATH = path.join(CONFIG_DIR, 'providers.example.json');
+const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
+
+const runtime = {
+  runners: new Set(),
+  stopRequests: new Set(),
+  clients: new Set(),
+  bucketState: new Map()
+};
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(PROJECTS_DIR, { recursive: true });
+fs.mkdirSync(CONFIG_DIR, { recursive: true });
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.static(path.join(ROOT, 'public')));
+const upload = multer({
+  storage: multer.memoryStorage(),
+  preservePath: true,
+  limits: { fileSize: 80 * 1024 * 1024 }
+});
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function safeJsonParse(raw, fallback) {
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function safeName(input = '') {
+  return input
+    .replace(/\\/g, '/')
+    .replace(/(^\/+)|([<>:"|?*])/g, '')
+    .replace(/\.\.(\/|$)/g, '')
+    .trim();
+}
+
+function clampScore(value, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(0, Math.min(5, Number(number.toFixed(1))));
+}
+
+const DEFAULT_LEAD_SEQUENCE = ['scopeBreaker', 'timeAuditor', 'riskExposerPlus', 'implementer', 'reviewer'];
+const IMPORTED_PROJECT_POLICY = [
+  '当讨论“导入进来的项目该怎么改”时，只要方案仍然有效，就必须优先：最小改动、最低复杂度、最少新增依赖、最少回归面。',
+  '不要为了优雅、抽象完整性或未来扩展，主动引入当前不必要的复杂度。',
+  '测试方案也要比较时间成本，先覆盖主链路和高风险回归，再决定是否补更重的测试。'
+].join('\n');
+
+function defaultKnowledgeRoots() {
+  return ['.', '../220260419-Orbit-Clean', '../20260419-AegisFlow-Kernel-Harness'];
+}
+
+function resolveKnowledgeRoots(roots) {
+  return (Array.isArray(roots) ? roots : [])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
+    .map((item) => {
+      const absolutePath = path.resolve(ROOT, item);
+      return {
+        label: item,
+        absolutePath,
+        exists: fs.existsSync(absolutePath)
+      };
+    });
+}
+
+function orderedAgentEntries(config) {
+  const profiles = config.agentProfiles || {};
+  const enabledEntries = Object.entries(profiles).filter(([, value]) => value?.enabled);
+  const byId = new Map(enabledEntries);
+  const sequence = Array.isArray(config.orchestration?.leadSequence) && config.orchestration.leadSequence.length
+    ? config.orchestration.leadSequence
+    : DEFAULT_LEAD_SEQUENCE;
+  const ordered = [];
+  for (const roleId of sequence) {
+    if (!byId.has(roleId)) continue;
+    ordered.push([roleId, byId.get(roleId)]);
+    byId.delete(roleId);
+  }
+  const deferredLead = byId.get('lead');
+  byId.delete('lead');
+  ordered.push(...Array.from(byId.entries()));
+  if (deferredLead) {
+    ordered.push(['lead', deferredLead]);
+  }
+  return ordered;
+}
+
+function defaultAgentModelSettings() {
+  return {
+    modelMode: 'openai-compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+    apiKey: ''
+  };
+}
+
+function resolveLegacyAgentModel(roleId, roleConfig, legacyProviders = {}) {
+  const defaults = defaultAgentModelSettings();
+  const hasDirectSettings =
+    typeof roleConfig?.modelMode === 'string' ||
+    typeof roleConfig?.baseUrl === 'string' ||
+    typeof roleConfig?.model === 'string' ||
+    typeof roleConfig?.apiKey === 'string';
+
+  if (hasDirectSettings) {
+    return {
+      modelMode: roleConfig?.modelMode === 'mock' ? 'mock' : defaults.modelMode,
+      baseUrl: String(roleConfig?.baseUrl || defaults.baseUrl).trim() || defaults.baseUrl,
+      model: String(roleConfig?.model || defaults.model).trim() || defaults.model,
+      apiKey: String(roleConfig?.apiKey || '').trim()
+    };
+  }
+
+  const chain = Array.isArray(roleConfig?.chain) ? roleConfig.chain : [];
+  for (const ref of chain) {
+    const [providerId, modelName] = String(ref || '').split(':');
+    if (!providerId || providerId === 'mock') continue;
+    const provider = legacyProviders?.[providerId];
+    if (!provider) continue;
+    return {
+      modelMode: 'openai-compatible',
+      baseUrl: String(provider.baseUrl || defaults.baseUrl).trim() || defaults.baseUrl,
+      model: String(modelName || provider.defaultModel || defaults.model).trim() || defaults.model,
+      apiKey: String(provider.apiKey || '').trim()
+    };
+  }
+
+  if (chain.some((ref) => String(ref || '').startsWith('mock:'))) {
+    return { ...defaults, modelMode: 'mock' };
+  }
+
+  return defaults;
+}
+
+function normalizeAgentProfile(roleId, roleConfig, legacyProviders = {}) {
+  const profile = typeof roleConfig === 'object' && roleConfig ? { ...roleConfig } : {};
+  const modelSettings = resolveLegacyAgentModel(roleId, profile, legacyProviders);
+  delete profile.chain;
+  const rawLogPaths = Array.isArray(profile.logPaths)
+    ? profile.logPaths
+    : typeof profile.logPaths === 'string'
+      ? profile.logPaths.split(/\r?\n/)
+      : [];
+  const normalizedLogPaths = rawLogPaths.map((item) => String(item || '').trim()).filter(Boolean);
+  return {
+    ...profile,
+    label: String(profile.label || roleId),
+    enabled: profile.enabled !== false,
+    mission: String(profile.mission || ''),
+    instructions: String(profile.instructions || ''),
+    ...(roleId === 'runtimeTriage'
+      ? {
+          logDiscoveryMode: ['auto', 'auto+manual', 'manual'].includes(profile.logDiscoveryMode)
+            ? profile.logDiscoveryMode
+            : 'auto',
+          logPaths: normalizedLogPaths
+        }
+      : {}),
+    ...modelSettings
+  };
+}
+
+function defaultConfig() {
+  return {
+    ui: {
+      theme: 'orbit-control',
+      modeLabel: 'Forge Bundle',
+      autoRunOnCreate: true
+    },
+    rateLimits: {
+      defaults: {
+        concurrency: 1,
+        minIntervalMs: 3000,
+        requestTimeoutMs: 90000,
+        maxRetries429: 5,
+        backoffBaseMs: 1200,
+        backoffFactor: 2,
+        jitterMs: 500,
+        cooldownMs: 30000,
+        circuitBreakThreshold: 3
+      },
+      endpointBuckets: {
+        'https://api.openai.com/v1': {
+          concurrency: 1,
+          minIntervalMs: 3000,
+          cooldownMs: 30000
+        }
+      },
+      modelOverrides: {
+        'https://api.openai.com/v1::gpt-4.1-mini': {
+          minIntervalMs: 4000
+        }
+      }
+    },
+    orchestration: {
+      leadSequence: DEFAULT_LEAD_SEQUENCE,
+      policy: 'lead consumes scope-breaker -> time-auditor -> risk-exposer-plus -> implementer/reviewer, then closes or continues'
+    },
+    knowledge: {
+      enabled: true,
+      preferredHost: 'hermes',
+      fallbackHost: 'claudeMemCorpus',
+      roots: defaultKnowledgeRoots()
+    },
+    agentProfiles: {
+      lead: {
+        label: 'Lead',
+        enabled: true,
+        mission: '汇总当前轮信息，决定继续辩论还是收口。',
+        instructions: [
+          '你是 lead。',
+          '固定编排顺序是：scope-breaker -> time-auditor -> risk-exposer-plus -> implementer/reviewer。',
+          '你要先吸收前面这些角色的结果，再决定继续辩论、要求补充，还是允许进入执行层。',
+          '如果 scope-breaker 还没把现状和盲点讲清楚，不允许团队直接跳进实现。',
+          '在结果导向前提下，对执行层 agent 的反馈要先确认有效进展，再指出阻塞项和下一步。'
+        ].join('\n'),
+        ...defaultAgentModelSettings()
+      },
+      scopeBreaker: {
+        label: 'Scope Breaker',
+        enabled: true,
+        mission: '先理解现状，把模糊需求转成清晰任务，主动补盲点并分解步骤。',
+        instructions: [
+          '你是 scope-breaker。',
+          '必须先理解现状，再把模糊改动意图转成清晰任务。',
+          '输出里必须包含：当前事实、缺失前提、盲点、最小步骤拆分、哪些步骤可并行、哪些步骤必须串行。',
+          '如果现状还不清楚，不允许直接给实现方案。'
+        ].join('\n'),
+        ...defaultAgentModelSettings()
+      },
+      timeAuditor: {
+        label: 'Time Auditor',
+        enabled: true,
+        mission: '比较改动方案和测试方案的时间成本，优先最小复杂度闭环。',
+        instructions: [
+          '你是 time-auditor。',
+          '只做时间成本、复杂度和交付效率判断。',
+          '对导入项目的修改方案，在有效前提下默认偏向最小改动、最低复杂度、最少依赖、最少回归面。',
+          '要明确反对“为了优雅引入复杂度”。',
+          '测试方案也必须比较时间成本，先保主链路和高风险回归。'
+        ].join('\n'),
+        ...defaultAgentModelSettings()
+      },
+      runtimeTriage: {
+        label: 'Runtime Triage',
+        enabled: true,
+        mission: '运行导入项目、提取报错关键信号、压缩成最小错误包，再交给其他 agent。',
+        instructions: [
+          '你是 runtime-triage。',
+          '只负责运行时错误分诊，不直接改业务代码。',
+          '要启动或跟踪导入项目运行，捕获 stdout / stderr / test failure / stack trace，再去重、截断、归类。',
+          '默认优先使用系统自动发现到的日志路径；如果用户手动补了 logPaths，要把它们一起纳入分诊范围。',
+          '输出必须包含：Runtime Fact、Error Signature、Minimal Evidence、Shortest Repro、Likely Owner、Severity、Suggested Next Consumer。',
+          '禁止把整段长日志原样转交给其他 agent。'
+        ].join('\n'),
+        logDiscoveryMode: 'auto+manual',
+        logPaths: [],
+        ...defaultAgentModelSettings()
+      },
+      challenger: {
+        label: 'Challenger',
+        enabled: true,
+        mission: '专门找盲区和被忽略的替代路径，避免团队过快共识。',
+        instructions: '你是 challenger。要像内部辩手一样挑战默认路线。',
+        ...defaultAgentModelSettings()
+      },
+      riskExposerPlus: {
+        label: 'Risk Exposer Plus',
+        enabled: true,
+        mission: '比普通风险审查更悲观，提前暴露 DDL 风险、阻塞点和冗余路线。',
+        instructions: [
+          '你是 risk-exposer-plus。',
+          '必须比使用者对时间 DDL 更悲观。',
+          '输出必须包含：DDL 风险、阻塞点、触发条件、影响范围、主方案失败时的 A/B/C 冗余路线。',
+          '默认假设主方案会延迟，所以要提前给降级方案和最小缓解动作。'
+        ].join('\n'),
+        ...defaultAgentModelSettings()
+      },
+      implementer: {
+        label: 'Implementer',
+        enabled: true,
+        mission: '给出最小可落地方案，说明会如何写回项目文件。',
+        instructions: [
+          '你是 implementer。只保留可执行实现，不空谈。',
+          '当要修改导入项目时，在方案有效前提下优先最小改动、最低复杂度、最少依赖、最少回归面。',
+          '禁止为了优雅、抽象统一或远期扩展主动加复杂度。',
+          '实现说明里要明确写出最小可跑闭环和最先该改的文件。'
+        ].join('\n'),
+        ...defaultAgentModelSettings()
+      },
+      reviewer: {
+        label: 'Reviewer',
+        enabled: true,
+        mission: '盯质量门、回归风险、许可证边界、观测盲点。',
+        instructions: '你是 reviewer。优先指出阻塞项。在结果导向前提下，先确认执行层已经完成的有效工作，再给出阻塞项、证据缺口和可执行修改建议。',
+        ...defaultAgentModelSettings()
+      },
+      risk: {
+        label: 'Risk',
+        enabled: true,
+        mission: '重点看 429、接口脆弱点、单 URL 竞争、异常链路。',
+        instructions: '你是 risk-exposer。优先指出坏场景。',
+        ...defaultAgentModelSettings()
+      },
+      memory: {
+        label: 'Memory',
+        enabled: true,
+        mission: '把 claude-mem、上下文注入、项目记忆索引串起来。',
+        instructions: '你是 memory architect。要用跨会话视角审视会话材料。',
+        ...defaultAgentModelSettings()
+      },
+      evolver: {
+        label: 'Evolver',
+        enabled: true,
+        mission: '用 GenericAgent 风格思路提出技能沉淀、自进化与工具扩展路径。',
+        instructions: '你是 evolver。要把新经验沉淀为 SOP、skill 和自动化脚手架。',
+        ...defaultAgentModelSettings()
+      }
+    },
+    outputScaffolds: {
+      wordPack: true,
+      pptPack: true,
+      dagPack: true,
+      aionUiModkit: true,
+      genericAgentSkill: true,
+      claudeMemBridge: true
+    },
+    sidecars: {
+      aionui: {
+        enabled: true,
+        sourceDir: './vendor/aionui-source',
+        overlayDir: './vendor/aionui-modkit',
+        command: 'npm run webui -- --remote'
+      },
+      claudeMem: {
+        enabled: true,
+        sourceDir: './vendor/claude-mem-source',
+        overlayDir: './vendor/claude-mem-bridge',
+        command: 'npx claude-mem install'
+      },
+      genericAgent: {
+        enabled: true,
+        sourceDir: './vendor/generic-agent-source',
+        overlayDir: './vendor/generic-agent-bridge',
+        command: 'python launch.pyw --feishu'
+      },
+      hermes: {
+        enabled: true,
+        sourceDir: './vendor/hermes-source',
+        overlayDir: './vendor/hermes-runbook',
+        command: 'bash ./scripts/start-hermes-gateway.sh',
+        fallbackCommand: 'cd ./vendor/hermes-source && ./hermes gateway run',
+        embedded: true
+      }
+    },
+    feishu: {
+      enabled: false,
+      webhookUrl: '',
+      botAppId: '',
+      botSecret: '',
+      inboundEnabled: false,
+      verificationToken: '',
+      defaultProjectName: 'Feishu Inbox',
+      autoRun: true,
+      defaultConsensusThreshold: 4.2,
+      defaultTargetAgent: 'all'
+    }
+  };
+}
+
+function defaultStore() {
+  return {
+    projects: [],
+    sessions: [],
+    events: [],
+    feishuInboundEvents: [],
+    updatedAt: nowIso()
+  };
+}
+
+function ensureConfig() {
+  if (!fs.existsSync(CONFIG_EXAMPLE_PATH)) {
+    fs.writeFileSync(CONFIG_EXAMPLE_PATH, JSON.stringify(defaultConfig(), null, 2));
+  }
+  if (!fs.existsSync(CONFIG_PATH)) {
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(defaultConfig(), null, 2));
+  }
+}
+
+function recoverStaleSessions() {
+  const store = loadStore();
+  let changed = false;
+  store.sessions = (store.sessions || []).map((session) => {
+    if (session.status !== 'running' && session.status !== 'queued') return session;
+    changed = true;
+    return {
+      ...session,
+      status: 'awaiting-human',
+      updatedAt: nowIso(),
+      recoveryNote: 'service-restarted'
+    };
+  });
+  if (changed) {
+    saveStore(store);
+  }
+}
+
+function stopRequested(sessionId) {
+  if (runtime.stopRequests.has(sessionId)) return true;
+  const session = getSession(sessionId);
+  return session?.status === 'closed' && session?.decision === 'force-stopped';
+}
+
+function loadConfig() {
+  ensureConfig();
+  if (!fs.existsSync(CONFIG_PATH)) return defaultConfig();
+  const parsed = safeJsonParse(fs.readFileSync(CONFIG_PATH, 'utf8'), null);
+  if (!parsed) {
+    const fallback = defaultConfig();
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(fallback, null, 2));
+    return fallback;
+  }
+  const sanitized = sanitizeConfig(parsed);
+  if (JSON.stringify(parsed) !== JSON.stringify(sanitized)) {
+    saveConfig(sanitized);
+  }
+  return sanitized;
+}
+
+function saveConfig(config) {
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+}
+
+function loadStore() {
+  if (!fs.existsSync(STORE_PATH)) {
+    const fresh = defaultStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(fresh, null, 2));
+    return fresh;
+  }
+  const parsed = safeJsonParse(fs.readFileSync(STORE_PATH, 'utf8'), null);
+  if (!parsed) {
+    const fresh = defaultStore();
+    fs.writeFileSync(STORE_PATH, JSON.stringify(fresh, null, 2));
+    return fresh;
+  }
+  return parsed;
+}
+
+function saveStore(store) {
+  store.updatedAt = nowIso();
+  fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2));
+}
+
+function emit(type, payload = {}) {
+  const store = loadStore();
+  const event = { id: crypto.randomUUID(), type, payload, createdAt: nowIso() };
+  store.events.push(event);
+  if (store.events.length > 1000) {
+    store.events = store.events.slice(-1000);
+  }
+  saveStore(store);
+  const raw = JSON.stringify(event);
+  for (const client of runtime.clients) {
+    if (client.readyState === 1) {
+      client.send(raw);
+    }
+  }
+  maybeNotifyFeishu(event).catch(() => {});
+}
+
+async function maybeNotifyFeishu(event) {
+  if (!BUNDLE_MODE) return;
+  const config = loadConfig();
+  if (!config.feishu?.enabled || !config.feishu?.webhookUrl) return;
+  const notifyTypes = new Set([
+    'session.created',
+    'round.closed',
+    'session.closed',
+    'provider.circuit.open',
+    'artifact.generated',
+    'feishu.inbound.accepted',
+    'feishu.inbound.error'
+  ]);
+  if (!notifyTypes.has(event.type)) return;
+  const summary = JSON.stringify(event.payload, null, 2).slice(0, 1400);
+  await fetch(config.feishu.webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      msg_type: 'interactive',
+      card: {
+        header: {
+          title: {
+            tag: 'plain_text',
+            content: `AegisFlow Forge · ${event.type}`
+          }
+        },
+        elements: [
+          {
+            tag: 'markdown',
+            content: '```json\n' + summary + '\n```'
+          }
+        ]
+      }
+    })
+  }).catch(() => {});
+}
+
+function feishuEventId(body) {
+  return String(
+    body?.header?.event_id ||
+    body?.event?.message?.message_id ||
+    body?.event?.message_id ||
+    body?.uuid ||
+    ''
+  ).trim();
+}
+
+function rememberFeishuEvent(eventId) {
+  if (!eventId) return true;
+  const store = loadStore();
+  const seen = Array.isArray(store.feishuInboundEvents) ? store.feishuInboundEvents : [];
+  if (seen.some((item) => item.id === eventId)) return false;
+  store.feishuInboundEvents = [{ id: eventId, createdAt: nowIso() }, ...seen].slice(0, 240);
+  saveStore(store);
+  return true;
+}
+
+function parseJsonMaybe(raw, fallback = null) {
+  if (typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function feishuTextFromBody(body) {
+  const message = body?.event?.message || body?.message || {};
+  const rawContent = message.content ?? body?.content ?? body?.text ?? '';
+  const parsed = typeof rawContent === 'string' ? parseJsonMaybe(rawContent, null) : rawContent;
+  if (typeof parsed?.text === 'string') return parsed.text.trim();
+  if (Array.isArray(parsed?.text)) {
+    return parsed.text.flat().map((item) => item?.text || '').join('').trim();
+  }
+  if (typeof rawContent === 'string') return rawContent.trim();
+  return '';
+}
+
+function feishuMetaFromBody(body) {
+  const event = body?.event || {};
+  return {
+    eventId: feishuEventId(body),
+    eventType: body?.header?.event_type || body?.type || '',
+    messageId: event.message?.message_id || '',
+    chatId: event.message?.chat_id || '',
+    senderId: event.sender?.sender_id?.open_id || event.sender?.sender_id?.user_id || '',
+    rawReceivedAt: nowIso()
+  };
+}
+
+function extractSessionDirective(text) {
+  const match = String(text || '').match(/#?session[:：]\s*([0-9a-f-]{20,})/i);
+  return match ? match[1] : '';
+}
+
+function stripFeishuDirectives(text) {
+  return String(text || '').replace(/#?session[:：]\s*[0-9a-f-]{20,}/ig, '').trim();
+}
+
+function feishuTitleFromText(text, fallbackName) {
+  const firstLine = String(text || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  const cleaned = safeName(firstLine || fallbackName || 'Feishu Inbox').slice(0, 80);
+  return cleaned || 'Feishu Inbox';
+}
+
+function verifyFeishuRequest(body, config) {
+  const expected = String(config.feishu?.verificationToken || '').trim();
+  if (!expected) return true;
+  const token = String(body?.token || body?.header?.token || '').trim();
+  return token === expected;
+}
+
+function handleFeishuTextInput(text, meta, config) {
+  const cleanText = stripFeishuDirectives(text);
+  const targetSessionId = extractSessionDirective(text);
+  if (targetSessionId) {
+    const session = getSession(targetSessionId);
+    if (!session) {
+      throw new Error(`target session not found: ${targetSessionId}`);
+    }
+    const intervention = {
+      id: crypto.randomUUID(),
+      kind: 'feishu-input',
+      targetAgent: String(config.feishu?.defaultTargetAgent || 'all'),
+      content: cleanText,
+      effectiveFromRound: Math.max(1, Number(session.currentRound || 0) + 1),
+      createdAt: nowIso(),
+      applied: false,
+      source: 'feishu',
+      sourceMeta: meta
+    };
+    const updated = updateSession(session.id, (current) => ({
+      ...current,
+      status: current.status === 'closed' ? 'awaiting-human' : current.status,
+      closedAt: current.status === 'closed' ? null : current.closedAt,
+      decision: current.status === 'closed' ? null : current.decision,
+      interventions: [intervention, ...(current.interventions || [])],
+      updatedAt: nowIso()
+    }));
+    emit('human.injected', { sessionId: session.id, intervention });
+    if (config.feishu?.autoRun !== false) {
+      scheduleRunToClose(session.id);
+    }
+    return { mode: 'intervention', session: updated, intervention };
+  }
+
+  const project = projectImportFromFeishuText(
+    cleanText,
+    feishuTitleFromText(cleanText, config.feishu?.defaultProjectName),
+    meta
+  );
+  const session = createDebateSession(project, {
+    topic: [
+      '飞书输入的 PRD / 需求文本持续完善',
+      '',
+      '目标：让多 agent 围绕这份输入持续辩论、补盲、提出修改建议和项目落地路径。',
+      '收口条件：哨兵模式下 80% 非 lead agent 同意，且 lead 同意需求已经高度完善、无需继续修改。',
+      '',
+      cleanText
+    ].join('\n'),
+    roundMode: 'sentinel',
+    consensusThreshold: Number(config.feishu?.defaultConsensusThreshold || 4.2),
+    sentinelAgreementRatio: 0.8,
+    source: 'feishu',
+    sourceMeta: meta,
+    autoRun: config.feishu?.autoRun !== false
+  });
+  return { mode: 'session', project, session };
+}
+
+function projectDir(projectId) {
+  return path.join(PROJECTS_DIR, projectId);
+}
+
+function collectTree(dir, relBase = dir, depth = 0, out = []) {
+  if (!fs.existsSync(dir) || depth > 5) return out;
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).slice(0, 160);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(relBase, full).replace(/\\/g, '/');
+    out.push(rel + (entry.isDirectory() ? '/' : ''));
+    if (entry.isDirectory() && !['node_modules', '.git', 'dist', 'build'].includes(entry.name)) {
+      collectTree(full, relBase, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+function collectSnippets(dir, limit = 16) {
+  const snippets = [];
+  function walk(current) {
+    if (!fs.existsSync(current)) return;
+    const entries = fs.readdirSync(current, { withFileTypes: true }).slice(0, 160);
+    for (const entry of entries) {
+      if (snippets.length >= limit) return;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (['node_modules', '.git', 'dist', 'build'].includes(entry.name)) continue;
+        walk(full);
+        continue;
+      }
+      if (!/\.(md|txt|json|ya?ml|js|ts|tsx|jsx|py|html|css|sql|sh|bat)$/i.test(entry.name)) continue;
+      let content = '';
+      try {
+        content = fs.readFileSync(full, 'utf8').slice(0, 1200);
+      } catch (_) {}
+      snippets.push({
+        path: path.relative(dir, full).replace(/\\/g, '/'),
+        content
+      });
+    }
+  }
+  walk(dir);
+  return snippets;
+}
+
+function detectProjectArtifacts(projectId) {
+  const root = projectDir(projectId);
+  const artifactRoot = path.join(root, '.aegisflow');
+  if (!fs.existsSync(artifactRoot)) return [];
+  return collectTree(artifactRoot, artifactRoot, 4, []).slice(0, 200);
+}
+
+function detectRuntimeLogCandidates(projectId, limit = 24) {
+  const root = projectDir(projectId);
+  const candidates = [];
+  const ignored = new Set(['node_modules', '.git', 'dist', 'build']);
+  const logDirNames = new Set(['log', 'logs']);
+  const logFilePattern = /\.(log|err|out|trace|stacktrace?)$/i;
+  const namedLogPattern = /(stderr|stdout|error|errors|runtime|debug|server|app|dev|build|test)\.(log|txt|out|err)$/i;
+
+  function walk(current, depth = 0, insideLogDir = false) {
+    if (candidates.length >= limit || depth > 6 || !fs.existsSync(current)) return;
+    const entries = fs.readdirSync(current, { withFileTypes: true }).slice(0, 180);
+    for (const entry of entries) {
+      if (candidates.length >= limit) return;
+      const full = path.join(current, entry.name);
+      const relative = path.relative(root, full).replace(/\\/g, '/');
+      if (entry.isDirectory()) {
+        if (ignored.has(entry.name)) continue;
+        walk(full, depth + 1, insideLogDir || logDirNames.has(entry.name.toLowerCase()));
+        continue;
+      }
+      const basename = entry.name.toLowerCase();
+      const looksLikeLog = insideLogDir || logFilePattern.test(basename) || namedLogPattern.test(basename);
+      if (!looksLikeLog) continue;
+      candidates.push(relative);
+    }
+  }
+
+  walk(root);
+  return candidates;
+}
+
+function collectRuntimeLogEvidence(projectId, candidates, limit = 6) {
+  const root = projectDir(projectId);
+  return (Array.isArray(candidates) ? candidates : [])
+    .slice(0, limit)
+    .map((relativePath) => {
+      const target = path.join(root, relativePath);
+      let content = '';
+      try {
+        const raw = fs.readFileSync(target, 'utf8');
+        content = raw.slice(-2200);
+      } catch (_) {}
+      return {
+        path: relativePath,
+        content: String(content || '').trim()
+      };
+    })
+    .filter((item) => item.content);
+}
+
+function normalizeContextRequest(item) {
+  if (typeof item === 'string') {
+    return { path: item, reason: '' };
+  }
+  if (!item || typeof item !== 'object') return null;
+  const requestedPath = item.path || item.file || item.glob || item.keyword || '';
+  return {
+    path: String(requestedPath || '').trim(),
+    reason: String(item.reason || item.why || item.note || '').trim()
+  };
+}
+
+function sanitizeContextRequestPath(input) {
+  const value = String(input || '').replace(/\\/g, '/').trim();
+  if (!value || value.startsWith('/') || value.includes('\0')) return '';
+  if (value.includes('..')) return '';
+  return value.replace(/^\.\/+/u, '');
+}
+
+function readableContextFile(name) {
+  return /\.(md|txt|json|ya?ml|js|ts|tsx|jsx|py|html|css|sql|sh|bat|env\.example)$/i.test(name);
+}
+
+function collectRequestedContext(projectId, requests, limit = 12) {
+  const root = projectDir(projectId);
+  const seen = new Set();
+  const snippets = [];
+  const resolved = [];
+
+  for (const rawRequest of Array.isArray(requests) ? requests : []) {
+    if (snippets.length >= limit) break;
+    const normalized = normalizeContextRequest(rawRequest);
+    const relativePath = sanitizeContextRequestPath(normalized?.path);
+    if (!relativePath || seen.has(relativePath)) continue;
+    seen.add(relativePath);
+
+    const absolutePath = path.resolve(root, relativePath);
+    if (!absolutePath.startsWith(root + path.sep) && absolutePath !== root) {
+      resolved.push({ ...normalized, path: relativePath, status: 'blocked' });
+      continue;
+    }
+    if (!fs.existsSync(absolutePath)) {
+      resolved.push({ ...normalized, path: relativePath, status: 'missing' });
+      continue;
+    }
+
+    const stat = fs.statSync(absolutePath);
+    if (stat.isDirectory()) {
+      const tree = collectTree(absolutePath, absolutePath, 2, []).slice(0, 80).join('\n');
+      snippets.push({
+        path: `${relativePath}/`,
+        content: tree || '(empty directory)',
+        source: 'context-request'
+      });
+      resolved.push({ ...normalized, path: relativePath, status: 'injected', kind: 'directory' });
+      continue;
+    }
+
+    if (!readableContextFile(relativePath) || stat.size > 512 * 1024) {
+      resolved.push({ ...normalized, path: relativePath, status: 'skipped' });
+      continue;
+    }
+
+    let content = '';
+    try {
+      content = fs.readFileSync(absolutePath, 'utf8').slice(0, 3200);
+    } catch (_) {}
+    snippets.push({
+      path: relativePath,
+      content,
+      source: 'context-request'
+    });
+    resolved.push({ ...normalized, path: relativePath, status: content ? 'injected' : 'empty', kind: 'file' });
+  }
+
+  return { snippets, resolved };
+}
+
+function buildProjectSummary(projectId, contextRequests = []) {
+  const dir = projectDir(projectId);
+  const runtimeLogCandidates = detectRuntimeLogCandidates(projectId);
+  const requestedContext = collectRequestedContext(projectId, contextRequests);
+  return {
+    tree: collectTree(dir),
+    snippets: collectSnippets(dir),
+    requestedContextSnippets: requestedContext.snippets,
+    requestedContextResolved: requestedContext.resolved,
+    artifacts: detectProjectArtifacts(projectId),
+    runtimeLogCandidates,
+    runtimeLogEvidence: collectRuntimeLogEvidence(projectId, runtimeLogCandidates)
+  };
+}
+
+function getSession(sessionId) {
+  const store = loadStore();
+  return store.sessions.find((item) => item.id === sessionId) || null;
+}
+
+function updateSession(sessionId, updater) {
+  const store = loadStore();
+  const index = store.sessions.findIndex((item) => item.id === sessionId);
+  if (index < 0) return null;
+  store.sessions[index] = updater(store.sessions[index]);
+  saveStore(store);
+  return store.sessions[index];
+}
+
+function isSentinelSession(session) {
+  return session?.roundMode === 'sentinel';
+}
+
+function sessionMaxRoundsLabel(session) {
+  return isSentinelSession(session) ? '哨兵模式' : String(session?.maxRounds || '-');
+}
+
+function sessionHardLimitReached(session) {
+  return !isSentinelSession(session) && session.currentRound >= session.maxRounds;
+}
+
+function turnAgrees(turn, threshold) {
+  return Boolean(turn?.recommendsClose || turn?.conceded || Number(turn?.consensusScore || 0) >= Number(threshold || 0));
+}
+
+function sentinelCloseDecision(session, round) {
+  const leadTurn = round.turns.find((turn) => turn.role === 'lead');
+  const nonLeadTurns = round.turns.filter((turn) => turn.role !== 'lead');
+  const agreeingAgents = nonLeadTurns.filter((turn) => turnAgrees(turn, session.consensusThreshold)).length;
+  const requiredAgreeingAgents = Math.max(1, Math.ceil(nonLeadTurns.length * Number(session.sentinelAgreementRatio || 0.8)));
+  const leadAgreed = turnAgrees(leadTurn, session.consensusThreshold);
+  return {
+    agreeingAgents,
+    requiredAgreeingAgents,
+    leadAgreed,
+    shouldClose: leadAgreed && agreeingAgents >= requiredAgreeingAgents
+  };
+}
+
+function sessionSummary(session) {
+  return {
+    id: session.id,
+    projectId: session.projectId,
+    topic: session.topic,
+    status: session.status,
+    currentRound: session.currentRound,
+    maxRounds: session.maxRounds,
+    maxRoundsLabel: sessionMaxRoundsLabel(session),
+    roundMode: session.roundMode || 'fixed',
+    sentinelAgreementRatio: session.sentinelAgreementRatio || 0.8,
+    consensusThreshold: session.consensusThreshold,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    lastRoundMetrics: session.rounds[session.rounds.length - 1]?.metrics || null
+  };
+}
+
+function getProject(projectId) {
+  const store = loadStore();
+  return store.projects.find((item) => item.id === projectId) || null;
+}
+
+function normalizeEndpointKey(baseUrl = '') {
+  return String(baseUrl || '').trim().replace(/\/+$/, '');
+}
+
+function normalizeUrl(baseUrl = '') {
+  const cleaned = normalizeEndpointKey(baseUrl);
+  if (!cleaned) return '';
+  if (cleaned.endsWith('/chat/completions')) return cleaned;
+  if (cleaned.endsWith('/v1')) return cleaned + '/chat/completions';
+  return cleaned + '/v1/chat/completions';
+}
+
+function configuredEndpointMinIntervalMs(config, endpointKey) {
+  const raw = Number(config.rateLimits?.endpointBuckets?.[endpointKey]?.minIntervalMs || 0);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+function sharedEndpointRateWarnings(config) {
+  const usage = new Map();
+  for (const [agentId, profile] of Object.entries(config.agentProfiles || {})) {
+    if (!profile?.enabled) continue;
+    if (profile?.modelMode === 'mock') continue;
+    const endpointKey = normalizeEndpointKey(profile?.baseUrl);
+    const model = String(profile?.model || '').trim();
+    if (!endpointKey || !model) continue;
+    const current = usage.get(endpointKey) || {
+      baseUrl: endpointKey,
+      agentIds: [],
+      agentLabels: [],
+      models: new Set()
+    };
+    current.agentIds.push(agentId);
+    current.agentLabels.push(profile.label || agentId);
+    current.models.add(model);
+    usage.set(endpointKey, current);
+  }
+  return Array.from(usage.values())
+    .filter((item) => item.models.size > 1)
+    .map((item) => {
+      const configuredMinIntervalMs = configuredEndpointMinIntervalMs(config, item.baseUrl);
+      const enforcedMinIntervalMs = configuredMinIntervalMs > 0 ? configuredMinIntervalMs : 60000;
+      return {
+        baseUrl: item.baseUrl,
+        agentIds: item.agentIds,
+        agentLabels: item.agentLabels,
+        models: Array.from(item.models),
+        configuredMinIntervalMs,
+        enforcedMinIntervalMs,
+        note:
+          configuredMinIntervalMs > 0
+            ? `同一 URL 下的不同模型会共享同一后端限流桶，当前按你填写的 ${Math.round(enforcedMinIntervalMs / 1000)}s 间隔执行。`
+            : '同一 URL 下的不同模型会共享同一后端限流桶，系统当前按默认 60s 间隔执行。'
+      };
+    });
+}
+
+function bucketSettings(config, provider, modelName) {
+  const defaults = config.rateLimits?.defaults || {};
+  const endpointKey = normalizeEndpointKey(provider.baseUrl);
+  const endpointSettings = config.rateLimits?.endpointBuckets?.[endpointKey] || {};
+  const modelSettings = config.rateLimits?.modelOverrides?.[`${endpointKey}::${modelName}`] || {};
+  const sharedEndpointWarning = sharedEndpointRateWarnings(config).find((item) => item.baseUrl === endpointKey);
+  const merged = {
+    ...defaults,
+    ...endpointSettings,
+    ...modelSettings,
+    endpointKey
+  };
+  if (sharedEndpointWarning) {
+    merged.minIntervalMs = Math.max(Number(merged.minIntervalMs || 0), sharedEndpointWarning.enforcedMinIntervalMs);
+    merged.cooldownMs = Math.max(Number(merged.cooldownMs || 0), sharedEndpointWarning.enforcedMinIntervalMs);
+    merged.sharedEndpointWarning = sharedEndpointWarning;
+  }
+  return {
+    ...merged
+  };
+}
+
+async function acquireBucket(settings) {
+  const key = settings.endpointKey || 'default';
+  const state = runtime.bucketState.get(key) || {
+    inflight: 0,
+    nextAllowedAt: 0,
+    consecutive429: 0,
+    circuitOpenUntil: 0
+  };
+  const concurrency = Math.max(1, Number(settings.concurrency || 1));
+  while (true) {
+    const now = Date.now();
+    if (state.circuitOpenUntil > now) {
+      throw new Error(`circuit-open:${key}:${state.circuitOpenUntil}`);
+    }
+    const waitForTime = Math.max(0, state.nextAllowedAt - now);
+    if (state.inflight < concurrency && waitForTime === 0) {
+      state.inflight += 1;
+      runtime.bucketState.set(key, state);
+      return { key, state };
+    }
+    const delay = Math.max(waitForTime, 120);
+    await sleep(delay);
+  }
+}
+
+function releaseBucket(key, state, settings, details = {}) {
+  state.inflight = Math.max(0, state.inflight - 1);
+  const now = Date.now();
+  if (details.was429) {
+    state.consecutive429 += 1;
+    if (state.consecutive429 >= Number(settings.circuitBreakThreshold || 3)) {
+      state.circuitOpenUntil = now + Number(settings.cooldownMs || 30000);
+      emit('provider.circuit.open', {
+        bucketKey: key,
+        reopenAt: new Date(state.circuitOpenUntil).toISOString()
+      });
+    }
+  } else if (!details.keepCircuit) {
+    state.consecutive429 = 0;
+    state.circuitOpenUntil = 0;
+  }
+  state.nextAllowedAt = now + Number(settings.minIntervalMs || 0);
+  runtime.bucketState.set(key, state);
+}
+
+async function callOpenAICompatible(provider, modelName, systemPrompt, userPrompt, config) {
+  const settings = bucketSettings(config, provider, modelName);
+  const maxRetries = Number(settings.maxRetries429 || 4);
+  const url = normalizeUrl(provider.baseUrl);
+  const requestTimeoutMs = Math.max(5000, Number(settings.requestTimeoutMs || 90000));
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const { key, state } = await acquireBucket(settings);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`request-timeout:${requestTimeoutMs}`)), requestTimeoutMs);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${provider.apiKey}`
+        },
+        body: JSON.stringify({
+          model: modelName || provider.defaultModel,
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+
+      if (response.status === 429) {
+        clearTimeout(timer);
+        releaseBucket(key, state, settings, { was429: true });
+        const retryAfter = Number(response.headers.get('retry-after') || 0);
+        const backoff = retryAfter > 0
+          ? retryAfter * 1000
+          : Number(settings.backoffBaseMs || 1200) *
+              Math.pow(Number(settings.backoffFactor || 2), attempt) +
+              Math.floor(Math.random() * Number(settings.jitterMs || 500));
+        lastError = new Error(`429 from ${provider.label || provider.baseUrl || 'provider'}`);
+        await sleep(backoff);
+        continue;
+      }
+
+      const text = await response.text();
+      if (!response.ok) {
+        clearTimeout(timer);
+        releaseBucket(key, state, settings);
+        throw new Error(`Provider request failed: ${response.status} ${text.slice(0, 1200)}`);
+      }
+
+      clearTimeout(timer);
+      releaseBucket(key, state, settings);
+      const parsed = safeJsonParse(text, null);
+      return parsed?.choices?.[0]?.message?.content || text;
+    } catch (error) {
+      clearTimeout(timer);
+      if (String(error.message || '').startsWith('circuit-open:')) {
+        releaseBucket(key, state, settings, { keepCircuit: true });
+        throw error;
+      }
+      if (error?.name === 'AbortError' || String(error.message || '').startsWith('request-timeout:')) {
+        lastError = new Error(`Provider request timed out after ${Math.round(requestTimeoutMs / 1000)}s`);
+        releaseBucket(key, state, settings);
+        break;
+      }
+      lastError = error;
+      releaseBucket(key, state, settings);
+    }
+  }
+
+  throw lastError || new Error('provider request failed without detail');
+}
+
+function buildPrompt(roleId, roleConfig, context) {
+  const snippets = context.projectSummary.snippets
+    .map((item) => `### ${item.path}\n${item.content}`)
+    .join('\n\n')
+    .slice(0, 10000);
+  const requestedContext = (context.projectSummary.requestedContextSnippets || [])
+    .map((item) => `### ${item.path}\n${item.content}`)
+    .join('\n\n')
+    .slice(0, 9000);
+  const resolvedContext = (context.projectSummary.requestedContextResolved || [])
+    .map((item) => `- ${item.path}: ${item.status}${item.reason ? ` (${item.reason})` : ''}`)
+    .join('\n');
+  const previousTurns = context.previousTurns
+    .map((turn) => `${turn.role}: ${turn.message}`)
+    .join('\n')
+    .slice(0, 9000);
+  const interventions = context.interventions
+    .map((item) => `[${item.targetAgent || 'all'}] ${item.content}`)
+    .join('\n');
+  const runtimeLogSection = roleId === 'runtimeTriage'
+    ? [
+        `runtime 日志发现模式：${roleConfig.logDiscoveryMode || 'auto+manual'}`,
+        `自动发现的日志候选：\n${(context.projectSummary.runtimeLogCandidates || []).join('\n') || '无'}`,
+        `自动抽样的日志证据：\n${
+          (context.projectSummary.runtimeLogEvidence || [])
+            .map((item) => `### ${item.path}\n${item.content}`)
+            .join('\n\n')
+            .slice(0, 9000) || '无'
+        }`,
+        `手动指定的日志路径：\n${(roleConfig.logPaths || []).join('\n') || '无'}`,
+        '如果候选为空，要明确说明“当前未发现可用运行日志”，并建议补路径或先运行导入项目生成日志。'
+      ].join('\n\n')
+    : '';
+  return {
+    systemPrompt: [
+      roleConfig.instructions || `你是 ${roleId}。`,
+      `你的当前任务：${roleConfig.mission || '参与多轮协作辩论。'}`,
+      `固定讨论顺序参考：${(context.leadSequence || DEFAULT_LEAD_SEQUENCE).join(' -> ')}`,
+      IMPORTED_PROJECT_POLICY,
+      roleId === 'runtimeTriage'
+        ? 'runtime-triage 只能转交最小证据包，不能把长日志原样甩给其他 agent。'
+        : '',
+      '必须输出 JSON 对象，字段包含 message, consensusScore, divergenceScore, conceded, recommendsClose, proposedFiles, contextRequests。使用简体中文。',
+      'contextRequests 是可选数组，用于请求下一轮补读项目文件；格式为 [{"path":"相对项目根路径","reason":"为什么需要"}]。只请求当前判断真正需要的少量文件，不要泛化请求整个仓库。',
+      'message 字段支持 Markdown：可以使用标题、列表、引用、代码块；需要解释链路时优先给 Mermaid fenced block，例如 ```mermaid\\nflowchart TD\\nA-->B\\n```，可表达 DAG、思维链路图或时序图。',
+      '你只能基于本轮 prompt 中提供的项目树、文件片段、历史发言、人工介入和日志证据判断；如果需要更多代码上下文，必须在 message 里明确列出需要读取的文件或缺失前提，不允许假装已经读过未提供的文件。'
+    ].filter(Boolean).join('\n'),
+    userPrompt: [
+      `议题：${context.topic}`,
+      `当前轮次：第 ${context.roundNo} 轮 / ${context.maxRoundsLabel || context.maxRounds}`,
+      `共识阈值：${context.consensusThreshold}`,
+      `跨项目知识根：\n${(context.knowledgeRoots || []).map((item) => `${item.label} | ${item.exists ? 'ready' : 'missing'} | ${item.absolutePath}`).join('\n') || '无'}`,
+      `项目树：\n${context.projectSummary.tree.slice(0, 120).join('\n')}`,
+      `项目片段：\n${snippets || '无'}`,
+      `上一轮 context-request 解析状态：\n${resolvedContext || '无'}`,
+      `按 context-request 补读的文件片段：\n${requestedContext || '无'}`,
+      `历史发言：\n${previousTurns || '无'}`,
+      `人工干预：\n${interventions || '无'}`,
+      `已有输出脚手架：\n${context.projectSummary.artifacts.join('\n') || '无'}`,
+      runtimeLogSection
+    ].filter(Boolean).join('\n\n')
+  };
+}
+
+function humanRoundLabel(roundNo) {
+  return `第 ${roundNo} 轮`;
+}
+
+function parseTurn(text, roleId, providerRef) {
+  const fallback = {
+    message: String(text || '').trim().slice(0, 4000),
+    consensusScore: roleId === 'lead' ? 4 : 3,
+    divergenceScore: roleId === 'risk' || roleId === 'riskExposerPlus' ? 4 : 2,
+    conceded: false,
+    recommendsClose: roleId === 'lead',
+    providerRef,
+    proposedFiles: [],
+    contextRequests: []
+  };
+  try {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return fallback;
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    return {
+      message: String(parsed.message || fallback.message).trim(),
+      consensusScore: clampScore(parsed.consensusScore, fallback.consensusScore),
+      divergenceScore: clampScore(parsed.divergenceScore, fallback.divergenceScore),
+      conceded: Boolean(parsed.conceded),
+      recommendsClose: Boolean(parsed.recommendsClose),
+      providerRef,
+      proposedFiles: Array.isArray(parsed.proposedFiles)
+        ? parsed.proposedFiles.map((item) => String(item).trim()).filter(Boolean).slice(0, 8)
+        : [],
+      contextRequests: Array.isArray(parsed.contextRequests)
+        ? parsed.contextRequests
+            .map(normalizeContextRequest)
+            .filter((item) => item?.path)
+            .slice(0, 8)
+        : []
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function mockTurn(roleId, roleConfig, context) {
+  const themes = {
+    lead: '当前轮可以汇总共识、指出争议点，并决定是否继续推进到下一轮。',
+    scopeBreaker: '先把现状、盲点、前提和步骤拆清楚，避免团队带着误解开工。',
+    timeAuditor: '比较改动方案和测试方案的时间成本，优先最小复杂度闭环。',
+    runtimeTriage: '优先缩短错误反馈链路，把运行日志压成最小证据包，再交给最合适的下游角色。',
+    challenger: '需要继续追问替代路线，尤其是多 URL fallback、shell 集成和真实 sidecar 边界。',
+    riskExposerPlus: '默认主方案会延期，必须先给 DDL 风险、阻塞点和 A/B/C 冗余路线。',
+    implementer: '优先让讨论结果真正写回项目文件，而不是停留在展示层。',
+    reviewer: '这轮要补的仍然是质量门、许可证声明和可观测性。',
+    risk: '高风险集中在 429 抖动、一个 endpoint 挂多个模型抢速率、以及 sidecar 伪集成。',
+    memory: '要把 claude-mem 的跨轮记忆注入和项目摘要索引放进主流程。',
+    evolver: '把 GenericAgent 的自进化思路固化成 skill、SOP、可复用脚手架。'
+  };
+  const priorConsensus = context.previousTurns.length
+    ? context.previousTurns.reduce((sum, turn) => sum + turn.consensusScore, 0) / context.previousTurns.length
+    : 3;
+  const consensusScore = clampScore(context.roundNo > 1 ? priorConsensus + 0.3 : priorConsensus, 3.2);
+  return {
+    message: [
+      roleConfig.mission,
+      themes[roleId] || '继续提出结构化意见。',
+      `主题：${context.topic}`,
+      `轮次：${humanRoundLabel(context.roundNo)}`,
+      `已识别脚手架：${context.projectSummary.artifacts.length}`
+    ].join('\n'),
+    consensusScore,
+    divergenceScore: clampScore(roleId === 'risk' || roleId === 'riskExposerPlus' || roleId === 'challenger' ? 4.1 : 2.4, 2.4),
+    conceded: consensusScore >= 4.2,
+    recommendsClose: roleId === 'lead' ? context.roundNo >= 2 && consensusScore >= context.consensusThreshold : false,
+    providerRef: `mock:${roleId}`,
+    proposedFiles: ['.aegisflow/scaffolds/'],
+    contextRequests: []
+  };
+}
+
+async function generateTurn(roleId, roleConfig, context, config) {
+  const modelMode = roleConfig?.modelMode === 'mock' ? 'mock' : 'openai-compatible';
+  if (modelMode === 'mock') {
+    return mockTurn(roleId, roleConfig, context);
+  }
+
+  const provider = {
+    type: 'openai-compatible',
+    label: roleConfig?.label || roleId,
+    baseUrl: String(roleConfig?.baseUrl || '').trim(),
+    apiKey: String(roleConfig?.apiKey || '').trim(),
+    defaultModel: String(roleConfig?.model || '').trim()
+  };
+  if (!provider.baseUrl || !provider.defaultModel || !provider.apiKey) {
+    return mockTurn(roleId, roleConfig, context);
+  }
+
+  const providerRef = `${roleId}:${provider.defaultModel}`;
+  try {
+    const prompt = buildPrompt(roleId, roleConfig, context);
+    emit('provider.request', {
+      sessionId: context.sessionId,
+      roundNo: context.roundNo,
+      roleId,
+      providerRef,
+      baseUrl: provider.baseUrl,
+      model: provider.defaultModel
+    });
+    const text = await callOpenAICompatible(provider, provider.defaultModel, prompt.systemPrompt, prompt.userPrompt, config);
+    return parseTurn(text, roleId, providerRef);
+  } catch (error) {
+    emit('provider.error', {
+      roleId,
+      providerRef,
+      error: String(error.message || error)
+    });
+  }
+  return mockTurn(roleId, roleConfig, context);
+}
+
+function writeProjectFiles(projectId, files) {
+  const dir = projectDir(projectId);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const file of files) {
+    const relative = safeName(file.relativePath || file.originalname || 'unknown.txt');
+    if (!relative) continue;
+    const target = path.join(dir, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.buffer);
+  }
+}
+
+function stripSharedTopLevelDirectory(files) {
+  if (!files.length) return files;
+  const firstSegments = files
+    .map((file) => String(file.relativePath || '').split('/').filter(Boolean))
+    .filter((parts) => parts.length);
+  if (!firstSegments.length) return files;
+  const rootSegment = firstSegments[0][0];
+  if (!rootSegment) return files;
+  const shouldStrip = firstSegments.every((parts) => parts.length > 1 && parts[0] === rootSegment);
+  if (!shouldStrip) return files;
+  return files.map((file) => ({
+    ...file,
+    relativePath: file.relativePath.split('/').slice(1).join('/')
+  }));
+}
+
+function projectImportFromZip(archiveBuffer, name) {
+  const projectId = crypto.randomUUID();
+  const zip = new AdmZip(archiveBuffer);
+  const entries = zip.getEntries().filter((entry) => !entry.isDirectory);
+  const files = entries.map((entry) => ({
+    relativePath: safeName(entry.entryName),
+    buffer: entry.getData()
+  }));
+  writeProjectFiles(projectId, files);
+  const project = {
+    id: projectId,
+    name: name || `project-${projectId.slice(0, 8)}`,
+    sourceType: 'zip',
+    fileCount: files.length,
+    createdAt: nowIso(),
+    updatedAt: nowIso()
+  };
+  const store = loadStore();
+  store.projects.unshift(project);
+  saveStore(store);
+  emit('project.imported', { project });
+  return project;
+}
+
+function projectImportFromUploadedFiles(uploadedFiles, name, sourceType = 'folder') {
+  const prepared = (Array.isArray(uploadedFiles) ? uploadedFiles : [])
+    .map((file, index) => ({
+      relativePath: safeName(file.originalname || file.fieldname || `file-${index + 1}`),
+      buffer: file.buffer
+    }))
+    .filter((file) => file.relativePath && file.buffer);
+  const files = stripSharedTopLevelDirectory(prepared);
+  if (!files.length) {
+    throw new Error('files required');
+  }
+  const projectId = crypto.randomUUID();
+  writeProjectFiles(projectId, files);
+  const project = {
+    id: projectId,
+    name: name || files[0].relativePath.split('/')[0] || `project-${projectId.slice(0, 8)}`,
+    sourceType,
+    fileCount: files.length,
+    createdAt: nowIso(),
+    updatedAt: nowIso()
+  };
+  const store = loadStore();
+  store.projects.unshift(project);
+  saveStore(store);
+  emit('project.imported', { project });
+  return project;
+}
+
+function projectImportFromFeishuText(text, name, meta = {}) {
+  const projectId = crypto.randomUUID();
+  const createdAt = nowIso();
+  const safeTitle = String(name || '').trim() || `feishu-prd-${createdAt.slice(0, 10)}`;
+  const files = [
+    {
+      relativePath: 'prd.md',
+      buffer: Buffer.from([
+        '# Feishu PRD Input',
+        '',
+        `- Source: Feishu`,
+        `- Created At: ${createdAt}`,
+        meta.senderId ? `- Sender: ${meta.senderId}` : '',
+        meta.chatId ? `- Chat: ${meta.chatId}` : '',
+        '',
+        '## Content',
+        '',
+        String(text || '').trim()
+      ].filter(Boolean).join('\n'), 'utf8')
+    },
+    {
+      relativePath: '.aegisflow/feishu-meta.json',
+      buffer: Buffer.from(JSON.stringify({ ...meta, createdAt }, null, 2), 'utf8')
+    }
+  ];
+  writeProjectFiles(projectId, files);
+  const project = {
+    id: projectId,
+    name: safeTitle,
+    sourceType: 'feishu',
+    fileCount: files.length,
+    createdAt,
+    updatedAt: createdAt
+  };
+  const store = loadStore();
+  store.projects.unshift(project);
+  saveStore(store);
+  emit('project.imported', { project, source: 'feishu' });
+  return project;
+}
+
+function createDebateSession(project, options = {}) {
+  const roundMode = options.roundMode === 'fixed' ? 'fixed' : 'sentinel';
+  const session = {
+    id: crypto.randomUUID(),
+    projectId: project.id,
+    topic: String(options.topic || '').trim() || `${project.name} 多轮辩论`,
+    status: 'queued',
+    currentRound: 0,
+    roundMode,
+    maxRounds: roundMode === 'sentinel' ? null : Math.max(2, Math.min(12, Number(options.maxRounds || 6))),
+    sentinelAgreementRatio: Math.max(0.5, Math.min(1, Number(options.sentinelAgreementRatio || 0.8))),
+    consensusThreshold: Math.max(1, Math.min(5, Number(options.consensusThreshold || 4.2))),
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+    closedAt: null,
+    decision: null,
+    rounds: [],
+    interventions: [],
+    contextRequests: [],
+    controls: [],
+    source: options.source || 'workbench',
+    sourceMeta: options.sourceMeta || null
+  };
+  const store = loadStore();
+  store.sessions.unshift(session);
+  saveStore(store);
+  createScaffolds(project.id, null, session.id);
+  emit('session.created', { session });
+  if (options.autoRun !== false) {
+    scheduleRunToClose(session.id);
+  }
+  return getSession(session.id);
+}
+
+function scaffoldContent(kind, project, session) {
+  const topic = session?.topic || project.name;
+  const roundRef = session ? humanRoundLabel(session.currentRound || 1) : humanRoundLabel(1);
+  if (kind === 'word-pack') {
+    return {
+      relativePath: `.aegisflow/scaffolds/word/word-brief-${Date.now()}.md`,
+      content: [
+        '# Word Output Brief',
+        '',
+        `- Project: ${project.name}`,
+        `- Topic: ${topic}`,
+        `- Session: ${session?.id || 'manual'}`,
+        `- Round: ${roundRef}`,
+        '',
+        '## Export Goal',
+        '- Ask the modded AionUi shell to produce a polished Word report.',
+        '- Keep sections for executive summary, debate log, decision matrix, and action items.',
+        '',
+        '## Tool Expectations',
+        '- Prefer AionUi document conversion and docx pipeline when available.',
+        '- If direct docx export is unavailable, generate markdown plus a conversion handoff.'
+      ].join('\n')
+    };
+  }
+  if (kind === 'ppt-pack') {
+    return {
+      relativePath: `.aegisflow/scaffolds/ppt/ppt-brief-${Date.now()}.md`,
+      content: [
+        '# PPT Output Brief',
+        '',
+        `- Project: ${project.name}`,
+        `- Topic: ${topic}`,
+        `- Round: ${roundRef}`,
+        '',
+        '## Slide Outline',
+        '1. Problem framing',
+        '2. Model routing and 429 strategy',
+        '3. Two-shape product split',
+        '4. Sidecar integration map',
+        '5. Risks and next actions',
+        '',
+        '## Style Notes',
+        '- Prefer morph-ppt or officecli workflow in AionUi.',
+        '- Keep speaker notes with consensus / divergence highlights.'
+      ].join('\n')
+    };
+  }
+  if (kind === 'dag-pack') {
+    return {
+      relativePath: `.aegisflow/scaffolds/dag/debate-flow-${Date.now()}.md`,
+      content: [
+        '# Debate DAG',
+        '',
+        '```mermaid',
+        'flowchart TD',
+        '  import[Import Project] --> session[Create Debate Session]',
+        '  session --> round1[Round 1 Opening]',
+        '  round1 --> debate[Multi-Agent Debate]',
+        '  debate --> human[Human Intervention Window]',
+        '  human --> router[Endpoint Rate-Limit Router]',
+        '  router --> close{Consensus Reached?}',
+        '  close -->|No| next[Continue Next Round]',
+        '  close -->|Yes| execute[Write Back Files]',
+        '  execute --> export[Export Word / PPT / DAG]',
+        '```'
+      ].join('\n')
+    };
+  }
+  if (kind === 'aionui-modkit') {
+    return {
+      relativePath: `.aegisflow/scaffolds/aionui-modkit/README.md`,
+      content: [
+        '# AionUi Modkit Hook',
+        '',
+        '- Mount this project into the modded AionUi shell.',
+        '- Load custom agents from `vendor/aionui-modkit/config/agents.sample.json`.',
+        '- Expose Word / PPT / DAG output briefs from `.aegisflow/scaffolds/`.',
+        '- Route `@evolver` prompts toward GenericAgent bridge or role prompt.',
+        '',
+        '## Expected Capabilities',
+        '- Hermes ACP profile',
+        '- Lark / Slack / remote channel bridge',
+        '- Workspace write-back',
+        '- Office export prompts'
+      ].join('\n')
+    };
+  }
+  if (kind === 'genericagent-skill') {
+    return {
+      relativePath: `.aegisflow/scaffolds/generic-agent/skill.md`,
+      content: [
+        '# GenericAgent Skill Seed',
+        '',
+        `任务主题：${topic}`,
+        '',
+        '目标：把一次成功的多轮辩论执行路径固化成可复用 skill。',
+        '',
+        '步骤：',
+        '1. 读取项目树与当前会话产物',
+        '2. 提炼用户约束、模型路由、失败回退与人工介入规则',
+        '3. 把输出写成 SOP / helper script / memory note',
+        '4. 记录下次可一键复用的触发语句'
+      ].join('\n')
+    };
+  }
+  return {
+    relativePath: `.aegisflow/scaffolds/claude-mem/bridge.md`,
+    content: [
+      '# Claude-Mem Bridge',
+      '',
+      '- Use claude-mem to persist session observations.',
+      '- Capture round summaries, intervention notes, provider failures, and final action items.',
+      '- Inject recent memory into next-round prompts when the same project reopens.'
+    ].join('\n')
+  };
+}
+
+function createScaffolds(projectId, kinds, sessionId = null) {
+  const project = getProject(projectId);
+  if (!project) throw new Error('project not found');
+  const session = sessionId ? getSession(sessionId) : null;
+  const selected = Array.isArray(kinds) && kinds.length
+    ? kinds
+    : ['word-pack', 'ppt-pack', 'dag-pack', 'aionui-modkit', 'genericagent-skill', 'claude-mem-bridge'];
+  const written = [];
+  for (const kind of selected) {
+    const file = scaffoldContent(kind, project, session);
+    const target = path.join(projectDir(projectId), file.relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.content);
+    written.push(file.relativePath);
+  }
+  emit('artifact.generated', { projectId, sessionId, written });
+  return written;
+}
+
+function buildBridgeArtifacts(session) {
+  const project = getProject(session.projectId);
+  if (!project) throw new Error('project not found');
+  const projectRoot = projectDir(project.id);
+  const bridgeRoot = path.join(projectRoot, '.aegisflow', 'bridge');
+  const aionUiRoot = path.join(bridgeRoot, 'aionui');
+  const claudeMemRoot = path.join(bridgeRoot, 'claude-mem');
+  fs.mkdirSync(aionUiRoot, { recursive: true });
+  fs.mkdirSync(claudeMemRoot, { recursive: true });
+
+  const roundDigest = session.rounds.map((round) => ({
+    roundNo: round.roundNo,
+    phase: round.phase,
+    metrics: round.metrics,
+    turns: round.turns.map((turn) => ({
+      role: turn.role,
+      roleLabel: turn.roleLabel,
+      mission: turn.mission,
+      message: turn.message,
+      consensusScore: turn.consensusScore,
+      divergenceScore: turn.divergenceScore,
+      conceded: turn.conceded,
+      recommendsClose: turn.recommendsClose,
+      providerRef: turn.providerRef,
+      proposedFiles: turn.proposedFiles || []
+    }))
+  }));
+
+  const aionUiPack = {
+    sessionId: session.id,
+    topic: session.topic,
+    project: {
+      id: project.id,
+      name: project.name
+    },
+    currentRound: session.currentRound,
+    maxRounds: session.maxRounds,
+    maxRoundsLabel: sessionMaxRoundsLabel(session),
+    roundMode: session.roundMode || 'fixed',
+    sentinelAgreementRatio: session.sentinelAgreementRatio || 0.8,
+    consensusThreshold: session.consensusThreshold,
+    interventions: session.interventions || [],
+    contextRequests: session.contextRequests || [],
+    rounds: roundDigest,
+    hints: {
+      recommendedSkills: [
+        'forge-word',
+        'forge-ppt',
+        'forge-dag'
+      ],
+      workspaceArtifactsRoot: '.aegisflow/scaffolds',
+      desiredUi: 'meeting-room-debate-chat'
+    }
+  };
+
+  const aionUiJsonPath = path.join(aionUiRoot, `${session.id}.session.json`);
+  fs.writeFileSync(aionUiJsonPath, JSON.stringify(aionUiPack, null, 2));
+
+  const claudeMemMarkdown = [
+    '# Claude-Mem Session Packet',
+    '',
+    `- Session: ${session.id}`,
+    `- Topic: ${session.topic}`,
+    `- Project: ${project.name}`,
+    `- Current Round: 第 ${session.currentRound} 轮 / ${sessionMaxRoundsLabel(session)}`,
+    '',
+    '## Session Summary',
+    ...session.rounds.map((round) => `- ${humanRoundLabel(round.roundNo)} ${round.phase}: 共识 ${round.metrics?.avgConsensus ?? '-'}，分歧 ${round.metrics?.avgDivergence ?? '-'}，收口票 ${round.metrics?.closeVotes ?? 0}`),
+    '',
+    '## Interventions',
+    ...((session.interventions || []).length
+      ? session.interventions.map((item) => `- [${item.targetAgent || 'all'}] ${item.content} (${humanRoundLabel(item.effectiveFromRound || 1)}, ${item.applied ? 'applied' : 'pending'})`)
+      : ['- none']),
+    '',
+    '## Turn Digest',
+    ...session.rounds.flatMap((round) => [
+      `### ${humanRoundLabel(round.roundNo)} · ${round.phase}`,
+      ...round.turns.map((turn) => `- ${turn.roleLabel || turn.role}: ${turn.message.replace(/\n+/g, ' ').slice(0, 240)}`)
+    ])
+  ].join('\n');
+
+  const claudeMemMdPath = path.join(claudeMemRoot, `${session.id}.memory.md`);
+  fs.writeFileSync(claudeMemMdPath, claudeMemMarkdown);
+
+  const claudeMemJsonPath = path.join(claudeMemRoot, `${session.id}.memory.json`);
+  fs.writeFileSync(claudeMemJsonPath, JSON.stringify({
+    sessionId: session.id,
+    topic: session.topic,
+    project: project.name,
+    rounds: roundDigest,
+    interventions: session.interventions || [],
+    contextRequests: session.contextRequests || []
+  }, null, 2));
+
+  const written = [
+    path.relative(projectRoot, aionUiJsonPath).replace(/\\/g, '/'),
+    path.relative(projectRoot, claudeMemMdPath).replace(/\\/g, '/'),
+    path.relative(projectRoot, claudeMemJsonPath).replace(/\\/g, '/')
+  ];
+  emit('bridge.pack.generated', { sessionId: session.id, projectId: project.id, written });
+  return written;
+}
+
+function persistSessionWorkspaceArtifacts(session) {
+  const project = getProject(session.projectId);
+  if (!project) throw new Error('project not found');
+  const root = path.join(projectDir(project.id), '.aegisflow', 'sessions', session.id);
+  fs.mkdirSync(root, { recursive: true });
+
+  const latestRound = session.rounds[session.rounds.length - 1] || null;
+  const latestTurns = latestRound?.turns || [];
+  const latestPacket = {
+    sessionId: session.id,
+    projectId: project.id,
+    projectName: project.name,
+    topic: session.topic,
+    status: session.status,
+    decision: session.decision,
+    currentRound: session.currentRound,
+    maxRounds: session.maxRounds,
+    maxRoundsLabel: sessionMaxRoundsLabel(session),
+    roundMode: session.roundMode || 'fixed',
+    updatedAt: session.updatedAt,
+    contextRequests: session.contextRequests || [],
+    latestRound
+  };
+
+  const latestJsonPath = path.join(root, 'latest.json');
+  fs.writeFileSync(latestJsonPath, JSON.stringify(latestPacket, null, 2));
+
+  const latestSummaryPath = path.join(root, 'latest-summary.md');
+  fs.writeFileSync(latestSummaryPath, [
+    '# Forge Session Summary',
+    '',
+    `- Session: ${session.id}`,
+    `- Project: ${project.name}`,
+    `- Topic: ${session.topic}`,
+    `- Status: ${session.status}`,
+    `- Decision: ${session.decision || 'pending'}`,
+    `- Round: 第 ${session.currentRound} 轮 / ${sessionMaxRoundsLabel(session)}`,
+    `- Context Requests: ${(session.contextRequests || []).length}`,
+    '',
+    '## Latest Round Metrics',
+    `- Avg Consensus: ${latestRound?.metrics?.avgConsensus ?? '-'}`,
+    `- Avg Divergence: ${latestRound?.metrics?.avgDivergence ?? '-'}`,
+    `- Close Votes: ${latestRound?.metrics?.closeVotes ?? 0}`,
+    '',
+    '## Turn Digest',
+    ...(latestTurns.length
+      ? latestTurns.map((turn) => `- ${turn.roleLabel || turn.role}: ${String(turn.message || '').replace(/\n+/g, ' ').slice(0, 240)}`)
+      : ['- no turns']),
+    '',
+    '## Context Requests',
+    ...((session.contextRequests || []).length
+      ? (session.contextRequests || []).slice(-20).map((item) => `- ${item.status || 'pending'} · ${item.path} · by ${item.requestedBy || 'agent'} · ${item.reason || 'no reason'}`)
+      : ['- none'])
+  ].join('\n'));
+
+  const written = [
+    path.relative(projectDir(project.id), latestJsonPath).replace(/\\/g, '/'),
+    path.relative(projectDir(project.id), latestSummaryPath).replace(/\\/g, '/')
+  ];
+
+  if (latestRound) {
+    const roundJsonPath = path.join(root, `round-${latestRound.roundNo}.json`);
+    fs.writeFileSync(roundJsonPath, JSON.stringify(latestRound, null, 2));
+    written.push(path.relative(projectDir(project.id), roundJsonPath).replace(/\\/g, '/'));
+  }
+
+  if (session.status === 'closed') {
+    const decisionPath = path.join(root, 'decision.md');
+    fs.writeFileSync(decisionPath, [
+      '# Forge Final Decision',
+      '',
+      `- Session: ${session.id}`,
+      `- Project: ${project.name}`,
+      `- Topic: ${session.topic}`,
+      `- Final Status: ${session.status}`,
+      `- Decision: ${session.decision || 'manual'}`,
+      `- Closed At: ${session.closedAt || session.updatedAt}`,
+      '',
+      '## Final Notes',
+      ...(latestTurns.length
+        ? latestTurns.map((turn) => `- ${turn.roleLabel || turn.role}: ${String(turn.message || '').replace(/\n+/g, ' ').slice(0, 240)}`)
+        : ['- no turns'])
+    ].join('\n'));
+    written.push(path.relative(projectDir(project.id), decisionPath).replace(/\\/g, '/'));
+  }
+
+  emit('workspace.writeback.persisted', {
+    sessionId: session.id,
+    projectId: project.id,
+    mode: 'session-artifacts',
+    written
+  });
+  return written;
+}
+
+function integrationStatus() {
+  const config = loadConfig();
+  const store = loadStore();
+  const configuredKnowledgeRoots = resolveKnowledgeRoots(config.knowledge?.roots || defaultKnowledgeRoots());
+  const rateLimitWarnings = sharedEndpointRateWarnings(config);
+  const base = {
+    bundleMode: BUNDLE_MODE,
+    shellHints: {
+      hermesSupportedByAionUiSource: false,
+      larkSupportedByAionUiSource: false,
+      slackSupportedByAionUiSource: false,
+      wordPptDagAvailableByAionUiSource: false
+    },
+    knowledge: {
+      enabled: !!config.knowledge?.enabled,
+      preferredHost: config.knowledge?.preferredHost || '',
+      fallbackHost: config.knowledge?.fallbackHost || '',
+      roots: configuredKnowledgeRoots,
+      claudeMemKnowledgeReady: false
+    },
+    workbench: {
+      writeback: {
+        enabled: true,
+        writesIntoImportedProject: true,
+        directBusinessSourceMutation: false,
+        artifactRoots: ['.aegisflow/scaffolds', '.aegisflow/bridge', '.aegisflow/sessions']
+      },
+      sessions: {
+        granularity: 'one-session-to-one-imported-project',
+        multiSessionParallel: true,
+        multiProjectParallel: true,
+        activeRunners: runtime.runners.size,
+        totalProjects: store.projects.length,
+        totalSessions: store.sessions.length
+      },
+      rateLimitWarnings
+    },
+    feishu: {
+      outboundEnabled: !!config.feishu?.enabled,
+      outboundWebhookConfigured: !!config.feishu?.webhookUrl,
+      inboundEnabled: !!config.feishu?.inboundEnabled,
+      inboundPath: '/api/feishu/events',
+      verificationTokenConfigured: !!config.feishu?.verificationToken,
+      autoRun: config.feishu?.autoRun !== false,
+      defaultConsensusThreshold: Number(config.feishu?.defaultConsensusThreshold || 4.2),
+      defaultTargetAgent: config.feishu?.defaultTargetAgent || 'all'
+    },
+    sidecars: {}
+  };
+  const aionUiSource = path.join(ROOT, 'vendor', 'aionui-source');
+  if (fs.existsSync(path.join(aionUiSource, 'src', 'common', 'types', 'acpTypes.ts'))) {
+    const acpTypes = fs.readFileSync(path.join(aionUiSource, 'src', 'common', 'types', 'acpTypes.ts'), 'utf8');
+    base.shellHints.hermesSupportedByAionUiSource = acpTypes.includes("'hermes'");
+  }
+  if (fs.existsSync(path.join(aionUiSource, 'src', 'process', 'channels', 'types.ts'))) {
+    const channelTypes = fs.readFileSync(path.join(aionUiSource, 'src', 'process', 'channels', 'types.ts'), 'utf8');
+    base.shellHints.larkSupportedByAionUiSource = channelTypes.includes("'lark'");
+    base.shellHints.slackSupportedByAionUiSource = channelTypes.includes("'slack'");
+  }
+  if (fs.existsSync(path.join(aionUiSource, 'src', 'common', 'chat', 'document', 'DocumentConverter.ts'))) {
+    base.shellHints.wordPptDagAvailableByAionUiSource = true;
+  }
+
+  for (const [key, sidecar] of Object.entries(config.sidecars || {})) {
+    const sourceDir = sidecar.sourceDir ? path.resolve(ROOT, sidecar.sourceDir) : '';
+    const overlayDir = sidecar.overlayDir ? path.resolve(ROOT, sidecar.overlayDir) : '';
+    if (key === 'claudeMem' && sourceDir && fs.existsSync(path.join(sourceDir, 'src', 'services', 'worker', 'http', 'routes', 'CorpusRoutes.ts'))) {
+      base.knowledge.claudeMemKnowledgeReady = true;
+    }
+    base.sidecars[key] = {
+      enabled: !!sidecar.enabled,
+      command: sidecar.command || '',
+      fallbackCommand: sidecar.fallbackCommand || '',
+      sourceDir,
+      overlayDir,
+      sourceReady: sourceDir ? fs.existsSync(sourceDir) : false,
+      overlayReady: overlayDir ? fs.existsSync(overlayDir) : false,
+      embedded: !!sidecar.embedded
+    };
+  }
+  return base;
+}
+
+function diagnoseSession(sessionId) {
+  const config = loadConfig();
+  const store = loadStore();
+  const session = store.sessions.find((item) => item.id === sessionId) || null;
+  if (!session) return null;
+  const events = (store.events || []).filter((event) => (event.payload || {}).sessionId === sessionId);
+  const newest = [...events].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  const latestRequest = newest.find((event) => event.type === 'provider.request') || null;
+  const latestThinking = newest.find((event) => event.type === 'agent.thinking') || null;
+  const latestTurn = newest.find((event) => event.type === 'turn.completed') || null;
+  const latestError = newest.find((event) => event.type === 'provider.error' || event.type === 'session.autorun.error') || null;
+  const latestBusy = newest.find((event) => event.type === 'round.runner.busy' || event.type === 'session.autorun.waiting') || null;
+  const activeEvent = latestRequest || latestThinking || latestTurn || null;
+  const activePayload = activeEvent?.payload || {};
+  const roleId = activePayload.roleId || activePayload.turn?.role || latestThinking?.payload?.roleId || latestTurn?.payload?.turn?.role || null;
+  const profile = roleId ? config.agentProfiles?.[roleId] : null;
+  const baseUrl = normalizeEndpointKey(activePayload.baseUrl || profile?.baseUrl || '');
+  const model = activePayload.model || profile?.model || '';
+  const providerRef = activePayload.providerRef || latestTurn?.payload?.turn?.providerRef || (roleId && model ? `${roleId}:${model}` : '');
+  const now = Date.now();
+  const waitingSince = latestRequest?.createdAt || latestThinking?.createdAt || null;
+  const waitingMs = waitingSince ? Math.max(0, now - new Date(waitingSince).getTime()) : 0;
+  const requestTimeoutMs = Math.max(5000, Number(config.rateLimits?.defaults?.requestTimeoutMs || 90000));
+  const sharedWarning = baseUrl ? sharedEndpointRateWarnings(config).find((item) => item.baseUrl === baseUrl) || null : null;
+  const bucketState = baseUrl ? runtime.bucketState.get(baseUrl) || null : null;
+  const nextAllowedInMs = bucketState ? Math.max(0, Number(bucketState.nextAllowedAt || 0) - now) : 0;
+  let diagnosis = '当前没有检测到正在进行的 provider 请求。';
+  if (session.status === 'running' && latestRequest && (!latestTurn || new Date(latestRequest.createdAt) > new Date(latestTurn.createdAt || 0))) {
+    diagnosis = `正在等待 ${roleId || 'agent'} 的模型响应。`;
+  } else if (latestError) {
+    diagnosis = `最近一次错误：${latestError.payload?.error || latestError.type}`;
+  } else if (latestBusy) {
+    diagnosis = `最近检测到重复运行请求：${latestBusy.payload?.reason || latestBusy.type}`;
+  } else if (session.status === 'awaiting-human' && session.currentRound === 0 && events.some((event) => event.type === 'agent.thinking')) {
+    diagnosis = '这条会话曾中途被打断，存在半截事件但没有完整轮次落盘。建议点击“自动讨论到收口”恢复，或新建会话。';
+  } else if (session.status === 'awaiting-human') {
+    diagnosis = '会话当前暂停等待继续。点击“自动讨论到收口”即可继续。';
+  } else if (session.status === 'closed') {
+    diagnosis = '会话已收口。';
+  }
+  return {
+    sessionId,
+    topic: session.topic,
+    status: session.status,
+    currentRound: session.currentRound,
+    roundMode: session.roundMode || 'fixed',
+    activeRunner: runtime.runners.has(sessionId),
+    activeAgent: roleId,
+    providerRef,
+    baseUrl,
+    model,
+    waitingSince,
+    waitingMs,
+    waitingSeconds: Math.round(waitingMs / 1000),
+    requestTimeoutMs,
+    requestTimeoutSeconds: Math.round(requestTimeoutMs / 1000),
+    timedOutLikely: !!latestRequest && waitingMs > requestTimeoutMs,
+    sameUrlRateLimited: !!sharedWarning,
+    sharedEndpointWarning: sharedWarning,
+    nextAllowedInMs,
+    nextAllowedInSeconds: Math.ceil(nextAllowedInMs / 1000),
+    latestEvent: activeEvent ? {
+      type: activeEvent.type,
+      createdAt: activeEvent.createdAt,
+      payload: activeEvent.payload || {}
+    } : null,
+    latestError: latestError ? {
+      type: latestError.type,
+      createdAt: latestError.createdAt,
+      payload: latestError.payload || {}
+    } : null,
+    diagnosis,
+    recommendedAction: (() => {
+      if (latestError) return '先点该 agent 的 ? 查看错误详情；必要时降低同 URL 并发或换模型。';
+      if (sharedWarning && nextAllowedInMs > 0) return `当前同 URL 限流中，预计还需等待 ${Math.ceil(nextAllowedInMs / 1000)}s。`;
+      if (latestRequest && waitingMs > requestTimeoutMs) return '已超过请求超时阈值，建议重试当前轮或切换该 agent 的模型/API。';
+      if (session.status === 'awaiting-human') return '点击“自动讨论到收口”继续，或新建更明确的讨论主题。';
+      return '等待当前 agent 返回；可点 agent 卡片右下角 ? 查看请求日志。';
+    })()
+  };
+}
+
+async function runSingleRound(sessionId) {
+  if (runtime.runners.has(sessionId)) {
+    emit('round.runner.busy', { sessionId });
+    return getSession(sessionId);
+  }
+  runtime.runners.add(sessionId);
+  try {
+    let session = getSession(sessionId);
+    if (!session) throw new Error('session not found');
+    if (session.status === 'closed') return session;
+    if (stopRequested(sessionId)) {
+      emit('session.force_stop.ack', { sessionId, phase: 'before-round' });
+      return getSession(sessionId);
+    }
+    if (sessionHardLimitReached(session)) {
+      session = updateSession(sessionId, (current) => ({
+        ...current,
+        status: 'closed',
+        updatedAt: nowIso(),
+        closedAt: nowIso()
+      }));
+      emit('session.closed', { sessionId, reason: 'max-rounds' });
+      return session;
+    }
+
+    const nextRoundNo = session.currentRound + 1;
+    session = updateSession(sessionId, (current) => ({
+      ...current,
+      status: 'running',
+      updatedAt: nowIso()
+    }));
+    emit('round.started', { sessionId, roundNo: nextRoundNo });
+
+    const config = loadConfig();
+    const pendingContextRequests = (session.contextRequests || []).filter((item) => item.status === 'pending');
+    const projectSummary = buildProjectSummary(session.projectId, pendingContextRequests);
+    if (pendingContextRequests.length) {
+      const resolvedByPath = new Map(
+        (projectSummary.requestedContextResolved || []).map((item) => [item.path, item])
+      );
+      session = updateSession(sessionId, (current) => ({
+        ...current,
+        contextRequests: (current.contextRequests || []).map((item) => {
+          if (item.status !== 'pending') return item;
+          const resolved = resolvedByPath.get(item.path);
+          return {
+            ...item,
+            status: resolved?.status || 'missing',
+            injectedRound: nextRoundNo,
+            resolvedAt: nowIso()
+          };
+        }),
+        updatedAt: nowIso()
+      }));
+      emit('context.requests.injected', {
+        sessionId,
+        roundNo: nextRoundNo,
+        resolved: projectSummary.requestedContextResolved || []
+      });
+    }
+    const roleEntries = orderedAgentEntries(config);
+    const previousTurns = session.rounds.flatMap((round) => round.turns);
+    const activeInterventions = (session.interventions || []).filter((item) => !item.applied && (item.effectiveFromRound || nextRoundNo) <= nextRoundNo);
+
+    const round = {
+      id: crypto.randomUUID(),
+      roundNo: nextRoundNo,
+      phase: nextRoundNo === 1 ? 'opening' : (!isSentinelSession(session) && nextRoundNo === session.maxRounds) ? 'closing' : 'debate',
+      status: 'running',
+      startedAt: nowIso(),
+      turns: [],
+      metrics: null
+    };
+
+    for (const [roleId, roleConfig] of roleEntries) {
+      if (stopRequested(sessionId)) {
+        emit('session.force_stop.ack', { sessionId, roundNo: nextRoundNo, phase: 'before-agent', roleId });
+        return getSession(sessionId);
+      }
+      emit('agent.thinking', { sessionId, roundNo: nextRoundNo, roleId });
+      const turn = await generateTurn(roleId, roleConfig, {
+        topic: session.topic,
+        sessionId,
+        roundNo: nextRoundNo,
+        maxRounds: session.maxRounds,
+        maxRoundsLabel: sessionMaxRoundsLabel(session),
+        consensusThreshold: session.consensusThreshold,
+        previousTurns,
+        projectSummary,
+        leadSequence: config.orchestration?.leadSequence || DEFAULT_LEAD_SEQUENCE,
+        knowledgeRoots: resolveKnowledgeRoots(config.knowledge?.roots || defaultKnowledgeRoots()),
+        interventions: activeInterventions.filter(
+          (item) => !item.targetAgent || item.targetAgent === 'all' || item.targetAgent === roleId
+        )
+      }, config);
+      if (stopRequested(sessionId)) {
+        emit('session.force_stop.ack', { sessionId, roundNo: nextRoundNo, phase: 'after-agent', roleId });
+        return getSession(sessionId);
+      }
+      const materialized = {
+        id: crypto.randomUUID(),
+        role: roleId,
+        roleLabel: roleConfig.label || roleId,
+        mission: roleConfig.mission || '',
+        createdAt: nowIso(),
+        ...turn
+      };
+      round.turns.push(materialized);
+      emit('turn.completed', { sessionId, roundNo: nextRoundNo, turn: materialized });
+    }
+
+    const newContextRequests = round.turns.flatMap((turn) =>
+      (turn.contextRequests || []).map((request) => ({
+        id: crypto.randomUUID(),
+        requestedBy: turn.role,
+        requestedByLabel: turn.roleLabel || turn.role,
+        requestedRound: nextRoundNo,
+        status: 'pending',
+        createdAt: nowIso(),
+        path: sanitizeContextRequestPath(request.path),
+        reason: String(request.reason || '').trim()
+      }))
+    ).filter((item) => item.path).slice(0, 24);
+    if (newContextRequests.length) {
+      emit('context.requests.created', {
+        sessionId,
+        roundNo: nextRoundNo,
+        requests: newContextRequests
+      });
+    }
+
+    const avgConsensus = round.turns.length
+      ? round.turns.reduce((sum, turn) => sum + turn.consensusScore, 0) / round.turns.length
+      : 0;
+    const avgDivergence = round.turns.length
+      ? round.turns.reduce((sum, turn) => sum + turn.divergenceScore, 0) / round.turns.length
+      : 0;
+    const closeVotes = round.turns.filter((turn) => turn.recommendsClose).length;
+    const sentinelDecision = isSentinelSession(session) ? sentinelCloseDecision(session, round) : null;
+    round.metrics = {
+      avgConsensus: Number(avgConsensus.toFixed(2)),
+      avgDivergence: Number(avgDivergence.toFixed(2)),
+      closeVotes,
+      ...(sentinelDecision
+        ? {
+            agreeingAgents: sentinelDecision.agreeingAgents,
+            requiredAgreeingAgents: sentinelDecision.requiredAgreeingAgents,
+            leadAgreed: sentinelDecision.leadAgreed
+          }
+        : {})
+    };
+    round.status = 'closed';
+    round.closedAt = nowIso();
+
+    session = updateSession(sessionId, (current) => {
+      const interventions = (current.interventions || []).map((item) => {
+        if (!item.applied && (item.effectiveFromRound || nextRoundNo) <= nextRoundNo) {
+          return { ...item, applied: true, appliedAt: nowIso() };
+        }
+        return item;
+      });
+      const rounds = [...current.rounds, round];
+      const fixedModeClose = (
+        round.metrics.avgConsensus >= current.consensusThreshold &&
+        closeVotes >= Math.max(2, Math.ceil(round.turns.length / 3))
+      ) || (!isSentinelSession(current) && nextRoundNo >= current.maxRounds);
+      const sentinelModeClose = isSentinelSession(current) ? sentinelCloseDecision(current, round).shouldClose : false;
+      const shouldClose = fixedModeClose || sentinelModeClose;
+      return {
+        ...current,
+        status: shouldClose ? 'closed' : 'awaiting-human',
+        currentRound: nextRoundNo,
+        interventions,
+        contextRequests: [
+          ...(current.contextRequests || []),
+          ...newContextRequests
+        ],
+        rounds,
+        updatedAt: nowIso(),
+        closedAt: shouldClose ? nowIso() : current.closedAt || null,
+        decision: shouldClose ? (isSentinelSession(current) ? 'sentinel-consensus-reached' : 'consensus-reached') : current.decision || null
+      };
+    });
+
+    persistSessionWorkspaceArtifacts(session);
+    emit('round.closed', { sessionId, roundNo: nextRoundNo, metrics: round.metrics });
+    if (session.status === 'closed') {
+      emit('session.closed', { sessionId, reason: session.decision || 'manual' });
+    }
+    return session;
+  } finally {
+    runtime.runners.delete(sessionId);
+    runtime.stopRequests.delete(sessionId);
+  }
+}
+
+async function runSessionToClose(sessionId) {
+  try {
+    emit('session.autorun.started', { sessionId });
+    let next = getSession(sessionId);
+    while (next && next.status !== 'closed' && (isSentinelSession(next) || !sessionHardLimitReached(next))) {
+      if (stopRequested(sessionId)) {
+        emit('session.force_stop.ack', { sessionId, phase: 'autorun-loop' });
+        break;
+      }
+      if (runtime.runners.has(sessionId)) {
+        emit('session.autorun.waiting', { sessionId, reason: 'round-runner-already-active' });
+        break;
+      }
+      emit('session.autorun.tick', {
+        sessionId,
+        status: next.status,
+        currentRound: next.currentRound,
+        maxRounds: next.maxRounds,
+        roundMode: next.roundMode || 'fixed'
+      });
+      next = await runSingleRound(sessionId);
+    }
+    emit('session.autorun.finished', { sessionId, status: next?.status || 'missing' });
+  } catch (error) {
+    emit('session.autorun.error', { sessionId, error: String(error.message || error) });
+  }
+}
+
+function scheduleRunToClose(sessionId) {
+  setImmediate(() => {
+    runSessionToClose(sessionId);
+  });
+}
+
+function sanitizeConfig(input) {
+  const fallback = defaultConfig();
+  const next = typeof input === 'object' && input ? input : fallback;
+  next.ui = { ...fallback.ui, ...(next.ui || {}) };
+  next.rateLimits = { ...fallback.rateLimits, ...(next.rateLimits || {}) };
+  next.rateLimits.defaults = { ...fallback.rateLimits.defaults, ...(next.rateLimits.defaults || {}) };
+  next.rateLimits.endpointBuckets = Object.fromEntries(
+    Object.entries(next.rateLimits.endpointBuckets || {}).map(([endpointKey, settings]) => {
+      const normalizedKey = normalizeEndpointKey(endpointKey);
+      const bucket = typeof settings === 'object' && settings ? { ...settings } : {};
+      const minIntervalMs = Number(bucket.minIntervalMs || 0);
+      const cooldownMs = Number(bucket.cooldownMs || 0);
+      return [
+        normalizedKey,
+        {
+          ...bucket,
+          minIntervalMs: Number.isFinite(minIntervalMs) && minIntervalMs > 0 ? Math.round(minIntervalMs) : 0,
+          cooldownMs: Number.isFinite(cooldownMs) && cooldownMs > 0 ? Math.round(cooldownMs) : undefined
+        }
+      ];
+    }).filter(([endpointKey]) => endpointKey)
+  );
+  next.rateLimits.modelOverrides = next.rateLimits.modelOverrides || {};
+  next.orchestration = { ...fallback.orchestration, ...(next.orchestration || {}) };
+  next.knowledge = { ...fallback.knowledge, ...(next.knowledge || {}) };
+  next.knowledge.roots = Array.isArray(next.knowledge.roots) && next.knowledge.roots.length ? next.knowledge.roots : fallback.knowledge.roots;
+  const legacyProviders = typeof next.providers === 'object' && next.providers ? next.providers : {};
+  next.agentProfiles = { ...fallback.agentProfiles, ...(next.agentProfiles || {}) };
+  next.agentProfiles = Object.fromEntries(
+    Object.entries(next.agentProfiles).map(([roleId, profile]) => [roleId, normalizeAgentProfile(roleId, profile, legacyProviders)])
+  );
+  next.outputScaffolds = { ...fallback.outputScaffolds, ...(next.outputScaffolds || {}) };
+  next.sidecars = { ...fallback.sidecars, ...(next.sidecars || {}) };
+  next.feishu = { ...fallback.feishu, ...(next.feishu || {}) };
+  delete next.providers;
+  return next;
+}
+
+wss.on('connection', (socket) => {
+  runtime.clients.add(socket);
+  socket.send(
+    JSON.stringify({
+      type: 'state.snapshot',
+      payload: {
+        at: nowIso()
+      }
+    })
+  );
+  socket.on('close', () => {
+    runtime.clients.delete(socket);
+  });
+});
+
+app.get('/api/state', (_req, res) => {
+  const store = loadStore();
+  res.json({
+    projects: store.projects,
+    sessions: store.sessions.map(sessionSummary),
+    events: store.events.slice(-120).reverse(),
+    config: loadConfig(),
+    bundleMode: BUNDLE_MODE,
+    integrations: integrationStatus()
+  });
+});
+
+app.get('/api/sessions/:id', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  const project = getProject(session.projectId);
+  res.json({
+    ...session,
+    project,
+    projectSummary: buildProjectSummary(session.projectId)
+  });
+});
+
+app.get('/api/sessions/:id/agent-logs/:roleId', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  const roleId = req.params.roleId;
+  const roundNo = req.query.round ? Number(req.query.round) : null;
+  const store = loadStore();
+  const events = (store.events || [])
+    .filter((event) => {
+      const payload = event.payload || {};
+      if (payload.sessionId !== session.id) return false;
+      if (roundNo && Number(payload.roundNo || 0) !== roundNo) return false;
+      if (payload.roleId === roleId) return true;
+      if (payload.turn?.role === roleId) return true;
+      return false;
+    })
+    .slice(-80);
+  const turns = (session.rounds || [])
+    .filter((round) => !roundNo || round.roundNo === roundNo)
+    .flatMap((round) => (round.turns || []).filter((turn) => turn.role === roleId).map((turn) => ({
+      roundNo: round.roundNo,
+      phase: round.phase,
+      metrics: round.metrics,
+      turn
+    })));
+  res.json({
+    sessionId: session.id,
+    topic: session.topic,
+    roleId,
+    roundNo,
+    status: session.status,
+    currentRound: session.currentRound,
+    events,
+    turns
+  });
+});
+
+app.get('/api/sessions/:id/diagnosis', (req, res) => {
+  const diagnosis = diagnoseSession(req.params.id);
+  if (!diagnosis) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  res.json(diagnosis);
+});
+
+app.post('/api/projects/import-zip', upload.single('archive'), (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'archive required' });
+    return;
+  }
+  const project = projectImportFromZip(req.file.buffer, req.body.name);
+  res.json(project);
+});
+
+app.post('/api/projects/import-files', upload.array('files', 4000), (req, res) => {
+  if (!Array.isArray(req.files) || !req.files.length) {
+    res.status(400).json({ error: 'files required' });
+    return;
+  }
+  try {
+    const sourceType = req.body?.sourceType === 'files' ? 'files' : 'folder';
+    const project = projectImportFromUploadedFiles(req.files, req.body?.name, sourceType);
+    res.json(project);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/projects/:id/scaffolds', (req, res) => {
+  try {
+    const written = createScaffolds(req.params.id, req.body?.kinds, req.body?.sessionId || null);
+    res.json({ written });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/sessions', (req, res) => {
+  const project = getProject(req.body.projectId);
+  if (!project) {
+    res.status(400).json({ error: 'project not found' });
+    return;
+  }
+  const session = createDebateSession(project, {
+    topic: req.body.topic,
+    roundMode: req.body.roundMode === 'sentinel' ? 'sentinel' : 'fixed',
+    maxRounds: req.body.maxRounds,
+    consensusThreshold: req.body.consensusThreshold,
+    sentinelAgreementRatio: 0.8,
+    source: 'workbench',
+    autoRun: !!loadConfig().ui?.autoRunOnCreate
+  });
+  res.json(session);
+});
+
+app.post('/api/feishu/events', (req, res) => {
+  try {
+    const config = loadConfig();
+    if (req.body?.challenge) {
+      res.json({ challenge: req.body.challenge });
+      return;
+    }
+    if (!config.feishu?.inboundEnabled) {
+      res.status(403).json({ error: 'feishu inbound is disabled' });
+      return;
+    }
+    if (!verifyFeishuRequest(req.body, config)) {
+      res.status(401).json({ error: 'invalid feishu verification token' });
+      return;
+    }
+    const meta = feishuMetaFromBody(req.body);
+    if (!rememberFeishuEvent(meta.eventId)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+    const text = feishuTextFromBody(req.body);
+    if (!text) {
+      emit('feishu.inbound.ignored', { reason: 'empty-text', meta });
+      res.json({ ok: true, ignored: 'empty-text' });
+      return;
+    }
+    const result = handleFeishuTextInput(text, meta, config);
+    emit('feishu.inbound.accepted', {
+      mode: result.mode,
+      projectId: result.project?.id || result.session?.projectId,
+      sessionId: result.session?.id,
+      eventId: meta.eventId
+    });
+    res.json({
+      ok: true,
+      mode: result.mode,
+      project: result.project || null,
+      session: sessionSummary(result.session)
+    });
+  } catch (error) {
+    emit('feishu.inbound.error', { error: String(error.message || error) });
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/sessions/:id/continue', async (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  if (session.status === 'closed') {
+    res.status(400).json({ error: 'session already closed' });
+    return;
+  }
+  scheduleRunToClose(session.id);
+  res.json(getSession(session.id));
+});
+
+app.post('/api/sessions/:id/interventions', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  const intervention = {
+    id: crypto.randomUUID(),
+    kind: String(req.body.kind || 'constraint'),
+    targetAgent: String(req.body.targetAgent || 'all'),
+    content: String(req.body.content || '').trim(),
+    effectiveFromRound: Math.max(1, Number(req.body.effectiveFromRound || session.currentRound + 1)),
+    createdAt: nowIso(),
+    applied: false
+  };
+  const updated = updateSession(session.id, (current) => ({
+    ...current,
+    status: current.status === 'closed' ? 'closed' : 'awaiting-human',
+    interventions: [intervention, ...(current.interventions || [])],
+    updatedAt: nowIso()
+  }));
+  emit('human.injected', { sessionId: session.id, intervention });
+  res.json(updated);
+});
+
+app.post('/api/sessions/:id/bridge-pack', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  try {
+    const written = buildBridgeArtifacts(session);
+    res.json({ written });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.delete('/api/sessions/:id', (req, res) => {
+  const store = loadStore();
+  const before = store.sessions.length;
+  store.sessions = store.sessions.filter((session) => session.id !== req.params.id);
+  if (store.sessions.length === before) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  saveStore(store);
+  emit('session.deleted', { sessionId: req.params.id });
+  res.json({ ok: true });
+});
+
+app.post('/api/sessions/:id/actions', async (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  const action = String(req.body.action || '');
+  if (action === 'close') {
+    const updated = updateSession(session.id, (current) => ({
+      ...current,
+      status: 'closed',
+      updatedAt: nowIso(),
+      closedAt: nowIso(),
+      decision: 'manually-closed'
+    }));
+    emit('session.closed', { sessionId: session.id, reason: 'manual-close' });
+    res.json(updated);
+    return;
+  }
+  if (action === 'force-stop') {
+    runtime.stopRequests.add(session.id);
+    const control = {
+      id: crypto.randomUUID(),
+      action: 'force-stop',
+      createdAt: nowIso(),
+      note: 'user requested immediate stop'
+    };
+    const updated = updateSession(session.id, (current) => ({
+      ...current,
+      status: 'closed',
+      updatedAt: nowIso(),
+      closedAt: nowIso(),
+      decision: 'force-stopped',
+      controls: [control, ...(current.controls || [])]
+    }));
+    emit('session.force_stopped', {
+      sessionId: session.id,
+      runnerActive: runtime.runners.has(session.id),
+      note: 'current in-flight provider request cannot be cancelled, but no later agent will start'
+    });
+    emit('session.closed', { sessionId: session.id, reason: 'force-stop' });
+    res.json(updated);
+    return;
+  }
+  if (action === 'reopen') {
+    runtime.stopRequests.delete(session.id);
+    const updated = updateSession(session.id, (current) => ({
+      ...current,
+      status: 'awaiting-human',
+      updatedAt: nowIso(),
+      closedAt: null,
+      decision: null
+    }));
+    emit('session.reopened', { sessionId: session.id });
+    res.json(updated);
+    return;
+  }
+  if (action === 'retry-current') {
+    const updated = updateSession(session.id, (current) => {
+      if (!current.rounds.length) {
+        emit('round.retry.no-rounds', { sessionId: session.id });
+        return {
+          ...current,
+          status: current.status === 'closed' ? 'awaiting-human' : current.status,
+          updatedAt: nowIso(),
+          closedAt: null,
+          decision: null
+        };
+      }
+      const rounds = current.rounds.slice(0, -1);
+      return {
+        ...current,
+        rounds,
+        currentRound: Math.max(0, current.currentRound - 1),
+        status: 'queued',
+        updatedAt: nowIso(),
+        closedAt: null,
+        decision: null,
+        interventions: (current.interventions || []).map((item) =>
+          item.applied ? { ...item, applied: false, appliedAt: null } : item
+        )
+      };
+    });
+    emit('round.retry.requested', { sessionId: session.id, currentRound: updated.currentRound + 1 });
+    scheduleRunToClose(session.id);
+    res.json(getSession(session.id));
+    return;
+  }
+  if (action === 'run-to-end') {
+    scheduleRunToClose(session.id);
+    res.json(getSession(session.id));
+    return;
+  }
+  res.status(400).json({ error: 'unsupported action' });
+});
+
+app.post('/api/config', (req, res) => {
+  const config = sanitizeConfig(req.body);
+  saveConfig(config);
+  emit('config.saved', { savedAt: nowIso() });
+  res.json({ ok: true, config });
+});
+
+app.get('/api/integrations', (_req, res) => {
+  res.json(integrationStatus());
+});
+
+server.listen(PORT, () => {
+  ensureConfig();
+  if (!fs.existsSync(STORE_PATH)) {
+    saveStore(defaultStore());
+  }
+  recoverStaleSessions();
+  console.log(`AegisFlow Forge Bundle listening at http://127.0.0.1:${PORT}`);
+});

@@ -1,0 +1,83 @@
+AegisFlow Internal Use License v1.1
+
+Copyright (c) 2026 AegisFlow contributors
+
+This repository is source-available. It is not released under an
+OSI-approved open source license.
+
+1. Internal Use Grant
+
+Subject to this License, the Licensor grants the Licensee a limited,
+non-exclusive, non-transferable, non-sublicensable license to use, run,
+reproduce, modify, and create derivative works of the Software, solely for:
+
+(a) internal evaluation;
+(b) internal development;
+(c) internal testing;
+(d) internal deployment; and
+(e) internal business operations of the Licensee and its Affiliates,
+
+including use by the Licensee's employees and contractors acting on its behalf,
+provided that such use is not for external commercialization of the Software
+itself.
+
+2. Closed-Source Internal Use
+
+The Licensee may use and modify the Software in closed-source internal
+environments, and is not required by this License to disclose internal source
+code modifications, so long as such use remains internal under Section 1.
+
+3. No External Commercialization
+
+Without prior written permission from the Licensor, the Licensee may not:
+
+(a) sell, sublicense, assign, distribute, publish, or otherwise transfer the
+Software or any substantial portion of it to any third party;
+
+(b) provide the Software, or any substantial portion of it, as a hosted service,
+managed service, SaaS offering, white-label offering, or service bureau;
+
+(c) package, market, or promote the Software, or any substantially similar
+derivative, as a product, framework, starter kit, template, managed workflow,
+or commercial deliverable;
+
+(d) use the Software's core structure, workflow design, orchestration pattern,
+role layout, prompt architecture, state-machine design, or substantially
+similar form/function combination as a primary commercial selling point;
+
+(e) remove or alter copyright, license, attribution, or notice files.
+
+4. No Public Redistribution
+
+Any redistribution, whether modified or unmodified, requires prior written
+permission from the Licensor.
+
+5. No Patent License
+
+No express or implied patent license is granted under this License.
+
+6. Patent Retaliation
+
+If the Licensee or any party acting on its behalf files, asserts, finances,
+or voluntarily assists a patent claim alleging that the Software, any
+Contribution, or any derivative work infringes a patent, then all rights
+granted under this License shall terminate immediately.
+
+7. Third-Party Components
+
+Third-party software, libraries, models, tools, and components referenced by
+or optionally used with the Software remain subject to their own license terms.
+This License applies only to the original material in this repository.
+
+8. Termination
+
+Any violation of this License automatically terminates the rights granted
+under it.
+
+9. Disclaimer
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, NON-INFRINGEMENT, OR TITLE. IN NO EVENT SHALL THE LICENSOR BE LIABLE
+FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM OR RELATED TO THE
+SOFTWARE OR ITS USE.

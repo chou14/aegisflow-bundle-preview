@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AegisFlow Forge Bundle</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="hall-mark">会议室</div>
+        <button id="open-setup" class="teal-btn">+ 新辩论</button>
+      </div>
+
+      <section class="sidebar-panel">
+        <div class="sidebar-title">项目导入</div>
+        <form id="zip-form" class="stack-form">
+          <input type="text" id="project-name" placeholder="项目名称" />
+          <input type="file" id="zip-file" accept=".zip" />
+          <button type="submit" class="ghost-btn">导入 zip</button>
+        </form>
+        <form id="folder-form" class="stack-form subtle-top">
+          <input type="file" id="folder-files" webkitdirectory directory multiple />
+          <button type="submit" class="ghost-btn">导入文件夹</button>
+          <div class="field-hint">文件夹导入会保留相对路径，并自动去掉共享顶层目录，避免多套一层壳。</div>
+        </form>
+      </section>
+
+      <section class="sidebar-panel fill">
+        <div class="sidebar-title">会话室</div>
+        <div id="session-list" class="room-list"></div>
+      </section>
+
+      <section class="sidebar-panel compact">
+        <div class="sidebar-title">项目与桥接产物</div>
+        <div id="project-list" class="mini-stack"></div>
+        <div id="artifact-list" class="mini-stack subtle-top"></div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <section class="stage-top">
+        <div class="stage-top-text">
+          <div class="crumb">Forge Command Deck</div>
+          <h1 id="session-title">深度辩论聊天室</h1>
+          <p id="session-meta">把 AionUi、claude-mem、GenericAgent 串成真实可介入的内部工具线。</p>
+        </div>
+        <div class="stage-actions">
+          <div class="action-help-pair">
+            <button id="continue-session" class="teal-btn">自动讨论到收口</button>
+            <button type="button" class="help-btn stage-help-btn" aria-label="自动讨论说明" data-tip="自动讨论到收口：从当前会话继续自动推进。每个 agent 会依次发言，纪要流会实时出现，直到达成共识或用完固定轮次；哨兵模式会直到 80% agent 和 lead 同意。">?</button>
+          </div>
+          <div class="action-help-pair">
+            <button id="run-to-end" class="ghost-btn">恢复自动讨论</button>
+            <button type="button" class="help-btn stage-help-btn" aria-label="恢复自动讨论说明" data-tip="恢复自动讨论：如果服务重启、页面刷新或会话暂停，用这个按钮继续后台自动推进。它不会只跑一轮，而是继续跑到收口。">?</button>
+          </div>
+          <div class="action-help-pair">
+            <button id="refresh-state" class="ghost-btn">刷新状态</button>
+            <button type="button" class="help-btn stage-help-btn" aria-label="刷新状态说明" data-tip="刷新状态：重新拉取服务端最新会话、时间线、日志和配置。页面看起来没动静时，可以手动点一次。">?</button>
+          </div>
+          <div class="action-help-pair">
+            <button id="force-stop-session" class="danger-btn" type="button">强行停止</button>
+            <button type="button" class="help-btn stage-help-btn" aria-label="强行停止说明" data-tip="强行停止：把当前会话立即标记为 closed，并阻止后续 agent 继续启动。已经发出去的单个 provider 请求无法从浏览器侧撤回，但它返回后 runner 会释放。">?</button>
+          </div>
+          <details class="advanced-actions">
+            <summary class="ghost-btn">高级操作</summary>
+            <div class="advanced-menu">
+              <div class="action-help-pair">
+                <button id="retry-session" class="ghost-btn" type="button">重试当前轮</button>
+                <button type="button" class="help-btn" aria-label="重试当前轮说明" data-tip="重试当前轮：丢掉上一轮最后一次结果，再从这一轮重新跑一遍。适合模型超时、输出明显跑偏或配置刚修改完的场景。">?</button>
+              </div>
+              <div class="action-help-pair">
+                <button id="close-session" class="danger-btn" type="button">手动收口</button>
+                <button type="button" class="help-btn" aria-label="手动收口说明" data-tip="手动收口：立刻结束当前会话，不再等待其他 agent 继续发言。适合你已经拿到足够结论，或者想强行停止一条长会话。">?</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="overview-band">
+        <div class="overview-head">
+          <div>
+            <div class="minor-title">运行态总览</div>
+            <div class="overview-title">会话并发、写回状态、限流保护</div>
+          </div>
+          <div class="overview-caption">让关键运行事实直接浮到台面，不用靠猜。</div>
+        </div>
+        <div id="overview-cards" class="overview-cards"></div>
+      </section>
+
+      <section class="round-band">
+        <div class="round-band-head">
+          <div class="minor-title">轮次轨道</div>
+          <button type="button" class="help-btn" aria-label="轮次轨道说明" data-tip="开场 = 第 1 轮。第 2 轮以后会显示成“第2轮、第3轮……”；固定轮次模式会显示总轮数，哨兵模式会持续往后推进。收口 = 会话结束。">?</button>
+        </div>
+        <div id="round-rail" class="round-rail"></div>
+      </section>
+
+      <section class="timeline-wrap">
+        <div class="timeline-grid"></div>
+        <div class="timeline-head">
+          <div class="timeline-kicker">会议室纪要流</div>
+          <div class="timeline-side-note" id="timeline-note">会在这里显示每轮思考、反驳、让步和收口。</div>
+        </div>
+        <div id="timeline" class="timeline"></div>
+      </section>
+    </main>
+
+    <aside class="dock">
+      <section class="dock-card">
+        <div class="dock-title-row">
+          <div class="dock-title">全局诊断</div>
+          <div class="action-help-pair">
+            <button id="refresh-diagnosis" type="button" class="ghost-btn compact-btn">诊断</button>
+            <button type="button" class="help-btn" aria-label="全局诊断说明" data-tip="这里会告诉你当前卡在哪个 agent、哪个 URL、等了多久、是否同 URL 限流、是否疑似超时。诊断内容由服务端汇总事件、请求、限流桶和当前会话状态生成，support-diagnosis-agent 可进一步阅读这些结果给你客服式解释。">?</button>
+          </div>
+        </div>
+        <div id="diagnosis-panel" class="diagnosis-panel">
+          <div class="field-hint">选择会话后显示诊断。</div>
+        </div>
+      </section>
+
+      <section class="dock-card">
+        <div class="dock-title-row">
+          <div class="dock-title">新建辩论</div>
+          <button type="button" class="help-btn" aria-label="新建辩论说明" data-tip="新建并自动讨论：按你选的项目、主题、模式创建会话，然后后台自动推进到收口。纪要流会实时显示 agent 发言。">?</button>
+        </div>
+        <form id="session-form" class="stack-form">
+          <label class="editor-label" for="session-project">选择导入项目</label>
+          <select id="session-project"></select>
+          <label class="editor-label" for="session-topic">讨论主题（越具体越好）</label>
+          <input type="text" id="session-topic" class="topic-input" placeholder="例如：让导入项目自动跑测试，提取错误并给出最小修复方案" />
+          <div class="field-hint">这里不是页面标题，而是所有 agent 要围绕讨论的任务。</div>
+          <div class="inline-two">
+            <label class="field-with-label">
+              <span>最多轮数</span>
+              <input type="number" id="session-rounds" min="2" max="12" value="7" />
+            </label>
+            <label class="field-with-label">
+              <span>共识阈值</span>
+              <input type="number" id="session-threshold" min="1" max="5" step="0.1" value="4.2" />
+            </label>
+          </div>
+          <div class="field-hint">最多轮数 7 = 固定模式最多跑 7 轮；共识阈值 4.2 = 满分 5 分里接近一致才允许收口。</div>
+          <label class="editor-label" for="session-mode">讨论模式</label>
+          <select id="session-mode">
+            <option value="fixed">固定轮次</option>
+            <option value="sentinel">哨兵模式</option>
+          </select>
+          <div class="field-hint" id="session-mode-hint">固定轮次：最多跑到你填的总轮数，提前达成共识也会结束。</div>
+          <div class="action-help-pair">
+            <button type="submit" class="teal-btn">新建并自动讨论</button>
+            <button type="button" class="help-btn" aria-label="新建并自动讨论说明" data-tip="点击后会立即创建会话并后台自动跑到收口。你不需要反复点下一轮；会议室纪要流会实时显示 agent 发言。">?</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="dock-card">
+        <div class="dock-title-row">
+          <div class="dock-title">给下一轮加要求</div>
+          <button type="button" class="help-btn" aria-label="给下一轮加要求说明" data-tip="这不是打断本轮，而是往下一轮塞一条额外要求。你可以指定只发给某个 agent，也可以发给全部 agent。">?</button>
+        </div>
+        <form id="intervention-form" class="stack-form">
+          <select id="target-agent"></select>
+          <textarea id="intervention-content" rows="4" placeholder="例如：下一轮必须说明如何把共识直接写回项目文件，并同步输出给 AionUi / claude-mem。"></textarea>
+          <div class="field-hint">意思是：你现在补一条要求，它不会打断本轮，等下一轮开始时再强制塞给指定 agent 或全部 agent。</div>
+          <div class="action-help-pair">
+            <button type="submit" class="ghost-btn">把要求发到下一轮</button>
+            <button type="button" class="help-btn" aria-label="发送要求说明" data-tip="发送后会立即入队，但只会在下一轮生效。适合补充约束、要求某个 agent 回答一个点，或者纠正跑偏方向。">?</button>
+          </div>
+        </form>
+        <div id="intervention-list" class="mini-stack subtle-top"></div>
+      </section>
+
+      <section class="dock-card">
+        <div class="dock-title-row">
+          <div class="dock-title">Bridge Pack</div>
+          <button type="button" class="help-btn" aria-label="Bridge Pack 说明" data-tip="脚手架：生成 Word/PPT/DAG 等模板产物。导出桥接包：把当前会话结论打包成给 AionUi、claude-mem 等系统继续消费的桥接文件。">?</button>
+        </div>
+        <div class="button-row">
+          <div class="action-help-pair">
+            <button id="generate-scaffolds" class="ghost-btn">脚手架</button>
+            <button type="button" class="help-btn" aria-label="脚手架说明" data-tip="脚手架：生成会后要继续加工的模板，比如 Word、PPT、DAG 和 sidecar 对接说明。">?</button>
+          </div>
+          <div class="action-help-pair">
+            <button id="generate-bridge-pack" class="teal-btn">导出桥接包</button>
+            <button type="button" class="help-btn" aria-label="导出桥接包说明" data-tip="导出桥接包：把当前会话结论沉淀成结构化文件，供 AionUi、claude-mem 或其他壳层继续读取。">?</button>
+          </div>
+        </div>
+        <div id="integration-list" class="mini-stack subtle-top"></div>
+      </section>
+
+      <section class="dock-card grow">
+        <div class="dock-title-row">
+          <div class="dock-title">Agent 独立模型配置</div>
+          <button
+            type="button"
+            class="help-btn"
+            aria-label="同 URL 多模型限流提示"
+            data-tip="同一 URL 下配置不同模型时，官方通常按同一服务桶做分钟级限流。Forge 后端会自动把该 URL 的最小请求间隔抬到至少 60000ms，仍然建议尽量拆分不同 URL。"
+          >?</button>
+        </div>
+        <div class="button-row sticky-row">
+          <div class="action-help-pair">
+            <button id="save-agent-config" class="ghost-btn">保存 Agent 配置</button>
+            <button type="button" class="help-btn" aria-label="保存 Agent 配置说明" data-tip="保存 Agent 配置：把当前页面里的 prompt、model、API key 和同 URL 间隔秒数写回本地配置文件。">?</button>
+          </div>
+        </div>
+        <div class="split-stack">
+          <div>
+            <div class="minor-title">Prompt / Model / API Key</div>
+            <div id="agent-editor" class="editor-cards"></div>
+          </div>
+          <div>
+            <div class="minor-title">实时事件日志</div>
+            <div id="event-log" class="event-log"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
