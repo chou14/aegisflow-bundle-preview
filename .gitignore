@@ -5,6 +5,7 @@ node_modules/
 logs/
 data/
 knowledge/
+exports/
 *.log
 
 # Local secrets and endpoint configuration.

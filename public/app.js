@@ -1266,6 +1266,11 @@ qs('generate-bridge-pack').addEventListener('click', async () => {
   } catch (_) {}
 });
 
+qs('download-session-export').addEventListener('click', () => {
+  if (!state.selectedSessionId) return;
+  window.location.href = `/api/sessions/${encodeURIComponent(state.selectedSessionId)}/export.zip`;
+});
+
 qs('save-agent-config').addEventListener('click', async () => {
   try {
     await runUiAction(qs('save-agent-config'), '正在保存配置...', 'Agent 配置已保存。', async () => {

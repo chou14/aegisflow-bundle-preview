@@ -1706,6 +1706,92 @@ function buildBridgeArtifacts(session) {
   return written;
 }
 
+function addDirectoryToZip(zip, absoluteDir, zipRoot, options = {}) {
+  if (!fs.existsSync(absoluteDir)) return [];
+  const written = [];
+  const filter = typeof options.filter === 'function' ? options.filter : () => true;
+  function walk(current) {
+    const entries = fs.readdirSync(current, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      const relative = path.relative(absoluteDir, full).replace(/\\/g, '/');
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!filter(full, relative)) continue;
+      const zipPath = path.posix.join(zipRoot, relative);
+      zip.addFile(zipPath, fs.readFileSync(full));
+      written.push(zipPath);
+    }
+  }
+  walk(absoluteDir);
+  return written;
+}
+
+function buildSessionExportZip(session) {
+  const project = getProject(session.projectId);
+  if (!project) throw new Error('project not found');
+  const projectRoot = projectDir(project.id);
+  const aegisRoot = path.join(projectRoot, '.aegisflow');
+  const zip = new AdmZip();
+  const included = [];
+
+  persistSessionWorkspaceArtifacts(session);
+  const bridgeWritten = buildBridgeArtifacts(session);
+
+  included.push(...addDirectoryToZip(
+    zip,
+    path.join(aegisRoot, 'sessions', session.id),
+    `sessions/${session.id}`
+  ));
+  included.push(...addDirectoryToZip(
+    zip,
+    path.join(aegisRoot, 'bridge'),
+    'bridge',
+    { filter: (_full, relative) => relative.includes(session.id) }
+  ));
+  included.push(...addDirectoryToZip(
+    zip,
+    path.join(aegisRoot, 'scaffolds'),
+    'scaffolds'
+  ));
+
+  const manifest = {
+    exportedAt: nowIso(),
+    sessionId: session.id,
+    projectId: project.id,
+    projectName: project.name,
+    topic: session.topic,
+    status: session.status,
+    currentRound: session.currentRound,
+    maxRounds: session.maxRounds,
+    roundMode: session.roundMode || 'fixed',
+    bridgeWritten,
+    included
+  };
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)));
+  zip.addFile('README.md', Buffer.from([
+    '# AegisFlow Session Export',
+    '',
+    `- Session: ${session.id}`,
+    `- Project: ${project.name}`,
+    `- Topic: ${session.topic}`,
+    `- Exported: ${manifest.exportedAt}`,
+    '',
+    '## Contents',
+    '- `sessions/`: latest summary, per-round JSON, and decision files for this session.',
+    '- `bridge/`: bridge packet files for AionUi and claude-mem that match this session.',
+    '- `scaffolds/`: Word / PPT / DAG / sidecar scaffold outputs currently present for the imported project.',
+    '- `manifest.json`: machine-readable export index.'
+  ].join('\n')));
+
+  return {
+    filename: `aegisflow-session-${session.id.slice(0, 8)}.zip`,
+    buffer: zip.toBuffer()
+  };
+}
+
 function persistSessionWorkspaceArtifacts(session) {
   const project = getProject(session.projectId);
   if (!project) throw new Error('project not found');
@@ -2466,6 +2552,22 @@ app.post('/api/sessions/:id/bridge-pack', (req, res) => {
   try {
     const written = buildBridgeArtifacts(session);
     res.json({ written });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/sessions/:id/export.zip', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'session not found' });
+    return;
+  }
+  try {
+    const exported = buildSessionExportZip(session);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.buffer);
   } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
   }
