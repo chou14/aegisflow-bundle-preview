@@ -94,7 +94,7 @@ bash scripts/scheduler/install-cron.sh
 
 ### URL 一键拆解
 ```bash
-node scripts/ingest/run-ingest.js --url https://github.com/redis/redis --mode engineering-dag
+node scripts/ingest/run-ingest.js --url https://github.com/redis/redis --mode engineering-decomposition
 # 或在看板 URL 拆解区域输入链接
 ```
 

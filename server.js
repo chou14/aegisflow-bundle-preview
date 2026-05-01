@@ -2578,7 +2578,7 @@ app.post('/api/personal-os/ingest-url', (req, res) => {
     res.status(400).json({ error: 'url is required' });
     return;
   }
-  const mode = String(req.body?.mode || 'engineering-dag');
+  const mode = String(req.body?.mode || 'engineering-decomposition');
   try {
     const result = spawnSync(process.execPath, [
       'scripts/ingest/run-ingest.js',
