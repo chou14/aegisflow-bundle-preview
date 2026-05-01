@@ -28,6 +28,7 @@ for item in \
   "project_factory:bash scripts/acceptance/verify_project_factory.sh" \
   "retrieval:bash scripts/acceptance/verify_retrieval.sh" \
   "openviking:bash scripts/acceptance/verify_openviking_sync.sh" \
+  "engineering_decomposition:bash scripts/acceptance/verify_engineering_decomposition.sh" \
   "sandbox_policy:bash scripts/acceptance/verify_sandbox_policy.sh"; do
   name="${item%%:*}"
   command="${item#*:}"

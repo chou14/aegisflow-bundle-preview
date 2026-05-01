@@ -1,0 +1,75 @@
+{
+  "version": "1.0.0",
+  "description": "工程组件分类词典，LLM 输出的组件必须落到此 taxonomy 上",
+  "categories": {
+    "memory": {
+      "label": "记忆/上下文存储",
+      "keywords": ["context db", "memory", "knowledge base", "vector db", "wiki", "context database", "long term memory", "rag"],
+      "description": "存储和检索 agent 上下文、长期记忆、知识库"
+    },
+    "retrieval": {
+      "label": "检索/搜索",
+      "keywords": ["search", "embedding", "rerank", "index", "bm25", "semantic search", "full text", "retrieval"],
+      "description": "信息检索、语义搜索、结果排序"
+    },
+    "agent": {
+      "label": "Agent 核心",
+      "keywords": ["agent", "tool", "skill", "planner", "executor", "reasoning", "planning", "tool use"],
+      "description": "Agent 推理、规划、工具调用"
+    },
+    "workflow": {
+      "label": "工作流/编排",
+      "keywords": ["workflow", "scheduler", "orchestrator", "state machine", "dag", "pipeline", "automation"],
+      "description": "任务编排、工作流引擎、状态机"
+    },
+    "storage": {
+      "label": "存储/持久化",
+      "keywords": ["database", "file store", "object storage", "git", "markdown", "sql", "nosql", "filesystem"],
+      "description": "数据持久化、文件存储、版本管理"
+    },
+    "api": {
+      "label": "API/协议",
+      "keywords": ["rest", "mcp", "openapi", "webhook", "grpc", "sdk", "client", "protocol"],
+      "description": "API 设计、协议、SDK"
+    },
+    "frontend": {
+      "label": "前端/交互",
+      "keywords": ["dashboard", "console", "h5", "react", "next", "vue", "ui", "visualization"],
+      "description": "用户界面、可视化、交互体验"
+    },
+    "infra": {
+      "label": "基础设施",
+      "keywords": ["docker", "kubernetes", "systemd", "cron", "queue", "message", "deploy", "ci"],
+      "description": "容器编排、部署、消息队列、CI/CD"
+    },
+    "observability": {
+      "label": "可观测性",
+      "keywords": ["log", "trace", "metrics", "audit", "monitoring", "alert", "debug"],
+      "description": "日志、追踪、指标、监控"
+    },
+    "security": {
+      "label": "安全/权限",
+      "keywords": ["auth", "permission", "sandbox", "isolation", "encryption", "rbac", "policy"],
+      "description": "认证、授权、沙箱、加密"
+    },
+    "llm": {
+      "label": "LLM 集成",
+      "keywords": ["llm", "prompt", "token", "model", "generation", "completion", "chat", "context window"],
+      "description": "大模型调用、prompt 管理、token 优化"
+    },
+    "resource": {
+      "label": "资源管理",
+      "keywords": ["resource", "file", "document", "artifact", "asset", "template", "snapshot"],
+      "description": "文件、文档、模板、快照等资源管理"
+    },
+    "skill": {
+      "label": "技能/工具",
+      "keywords": ["skill", "function", "capability", "extension", "plugin", "module"],
+      "description": "可复用技能、功能扩展、插件系统"
+    }
+  },
+  "unknown_component_policy": {
+    "description": "无法归类的组件进入 unknown_components，标注不确定原因和可能的类别建议",
+    "fields": ["name", "evidence", "why_uncertain", "suggested_category"]
+  }
+}

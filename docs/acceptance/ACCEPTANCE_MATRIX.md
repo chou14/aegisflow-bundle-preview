@@ -70,11 +70,25 @@ This matrix separates deterministic MVP checks from planned external service che
 | G4 | 执行测试 | 同上 | sandbox `test-report.json` passed |
 | G5 | 回写经验 | 同上 | `knowledge-base/content/project-reports/*.md` 出现 |
 
-## H. 权限与安全边界
+## H. Engineering Decomposition Pipeline
 
 | 编号 | 验收项 | 命令 | 通过标准 |
 |---|---|---|---|
-| H1 | agent 不能读 SSH 私钥 | `bash scripts/acceptance/verify_sandbox_policy.sh` | policy deny 包含 `read_host_ssh_keys` |
-| H2 | agent 不能直接 publish | 同上 | `auto_publish=false` 且 publish 需审批 |
-| H3 | agent 不能直接 push main | 同上 | policy deny 包含 `push_to_main` |
-| H4 | sandbox 默认网络受限 | 同上 | `default_network: restricted` |
+| H1.1 | 拆解脚本存在 | `bash scripts/acceptance/verify_engineering_decomposition.sh` | run-ingest.js, fetch-repo-evidence.js, build-repo-map.js, provider-resolver.js, prompt, taxonomy 全部存在 |
+| H1.2 | Dry-run 模式可用 | 同上 | `--mode engineering-decomposition --dry-run` 返回 `analysisMode: dry_run` |
+| H1.3 | Fallback 模式可用 | 同上 | 无 API key 时返回 `analysisMode: fallback_template`，生成低质量卡片 |
+| H1.4 | Markdown 卡片章节完整 | 同上 | 包含：问题、工程组件、工程思想、Mermaid DAG、Personal OS 可迁移价值、不确定点 |
+| H1.5 | Frontmatter 标注分析模式 | 同上 | 包含 `analysis_mode`, `analysis_quality`, `model_profile` |
+| H1.6 | 模型配置复用 providers.local.json | 同上 | provider-resolver.js 可读取 providers.local.json 并按 profile 解析 |
+| H1.7 | 组件分类词典存在 | 同上 | taxonomy 包含 ≥8 个类别 |
+| H1.8 | 错误处理不静默 | 同上 | 无效 URL 返回 `ok=false`，LLM 调用失败回退到 fallback |
+| H1.9 | publish 默认为 false | 同上 | 所有生成的卡片 frontmatter 包含 `publish: false` |
+
+## I. 权限与安全边界
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| I1 | agent 不能读 SSH 私钥 | `bash scripts/acceptance/verify_sandbox_policy.sh` | policy deny 包含 `read_host_ssh_keys` |
+| I2 | agent 不能直接 publish | 同上 | `auto_publish=false` 且 publish 需审批 |
+| I3 | agent 不能直接 push main | 同上 | policy deny 包含 `push_to_main` |
+| I4 | sandbox 默认网络受限 | 同上 | `default_network: restricted` |

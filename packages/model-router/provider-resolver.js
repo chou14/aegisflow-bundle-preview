@@ -1,0 +1,218 @@
+/**
+ * 统一模型配置解析模块。
+ *
+ * 读取 config/providers.local.json，按 profile 名称选择模型配置。
+ * 支持 dry-run 模式（无 API key 时跳过实际调用）。
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '../..');
+const CONFIG_PATH = path.join(ROOT, 'config', 'providers.local.json');
+
+/** 默认 profile 名称映射 */
+const DEFAULT_PROFILES = ['repo-analyzer', 'engineering-decomposer', 'knowledge-writer'];
+
+/**
+ * 从 providers.local.json 加载配置。
+ * 返回 { agentProfiles, rateLimit } 或 null。
+ */
+function loadProviderConfig(configPath = CONFIG_PATH) {
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * 给定 profile 名称，从 agentProfiles 中找到第一个匹配的配置。
+ * 匹配规则：
+ *   1. 精确匹配 profile name
+ *   2. 角色名包含 profile name（例如 "repoAnalyzer" 包含 "repo-analyzer" 时用模糊匹配）
+ *   3. 回退到第一个可用的非 mock profile
+ *
+ * 返回 { modelMode, baseUrl, model, apiKey, profileKey } 或 null。
+ */
+function resolveProfile(config, profileName) {
+  if (!config?.agentProfiles) return null;
+
+  const profiles = config.agentProfiles;
+  const target = String(profileName || '').trim();
+  if (!target) return null;
+
+  // 1. 精确匹配
+  if (profiles[target] && profiles[target].enabled !== false) {
+    return extractProvider(profiles[target], target);
+  }
+
+  // 2. 模糊匹配：normalize profile name
+  const normalized = target.toLowerCase().replace(/[_-]/g, '');
+  for (const [key, profile] of Object.entries(profiles)) {
+    if (profile.enabled === false) continue;
+    const keyNorm = key.toLowerCase().replace(/[_-]/g, '');
+    if (keyNorm === normalized || keyNorm.includes(normalized) || normalized.includes(keyNorm)) {
+      return extractProvider(profile, key);
+    }
+  }
+
+  // 3. 如果 profile 名称是 DEFAULT_PROFILES 之一，尝试用所有 agent profile 的第一个
+  if (DEFAULT_PROFILES.includes(target)) {
+    for (const [key, profile] of Object.entries(profiles)) {
+      if (profile.enabled === false) continue;
+      if (profile.modelMode === 'mock') continue;
+      return extractProvider(profile, key);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 从 agent profile 提取 provider 信息。
+ */
+function extractProvider(profile, profileKey) {
+  const baseUrl = String(profile.baseUrl || 'https://api.openai.com/v1').trim();
+  const model = String(profile.model || 'gpt-4.1-mini').trim();
+  const apiKey = String(profile.apiKey || '').trim();
+
+  return {
+    modelMode: apiKey ? (profile.modelMode || 'openai-compatible') : 'openai-compatible',
+    baseUrl,
+    model,
+    apiKey,
+    profileKey,
+    hasKey: !!apiKey
+  };
+}
+
+/**
+ * 高层次解析：返回 { provider, canCallLLM, reason }。
+ *
+ * - 有 API key → canCallLLM: true, mode: "llm"
+ * - 无 API key 或 profile 不存在 → canCallLLM: false, mode: "dry-run" 或 "fallback_template"
+ */
+function resolveForDecomposition(profileName = 'repo-analyzer') {
+  const config = loadProviderConfig();
+  if (!config) {
+    return {
+      provider: null,
+      canCallLLM: false,
+      mode: 'no_config',
+      reason: 'config/providers.local.json not found or invalid'
+    };
+  }
+
+  const provider = resolveProfile(config, profileName);
+  if (!provider) {
+    return {
+      provider: null,
+      canCallLLM: false,
+      mode: 'no_matching_profile',
+      reason: `No matching profile found for "${profileName}"`
+    };
+  }
+
+  if (!provider.hasKey) {
+    return {
+      provider,
+      canCallLLM: false,
+      mode: 'dry_run',
+      reason: `Profile "${provider.profileKey}" has no API key configured`
+    };
+  }
+
+  return {
+    provider,
+    canCallLLM: true,
+    mode: 'llm',
+    profileUsed: provider.profileKey,
+    reason: `Profile "${provider.profileKey}" ready, model=${provider.model}`
+  };
+}
+
+/**
+ * 调用 OpenAI-compatible API。
+ * 复用 server.js 中的调用模式（不直接引用 server.js 以避免循环依赖）。
+ */
+async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
+  const {
+    maxRetries = 3,
+    requestTimeoutMs = 120000,
+    temperature = 0.2,
+    responseFormat = null,
+    emit = null
+  } = options;
+
+  const url = provider.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`request-timeout:${requestTimeoutMs}`)), requestTimeoutMs);
+
+    try {
+      const body = {
+        model: provider.model,
+        temperature,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ]
+      };
+
+      if (responseFormat === 'json_object') {
+        body.response_format = { type: 'json_object' };
+      }
+
+      const response = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${provider.apiKey}`
+        },
+        body: JSON.stringify(body)
+      });
+
+      clearTimeout(timer);
+
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get('retry-after') || 15);
+        if (emit) emit('llm.rate_limited', { attempt, retryAfter });
+        await new Promise((r) => setTimeout(r, Math.max(retryAfter * 1000, 5000)));
+        continue;
+      }
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`LLM call failed ${response.status}: ${text.slice(0, 300)}`);
+      }
+
+      const data = await response.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) throw new Error('LLM returned empty content');
+
+      return content;
+    } catch (error) {
+      clearTimeout(timer);
+      lastError = error;
+      if (attempt < maxRetries) {
+        if (emit) emit('llm.retry', { attempt, error: String(error.message || error).slice(0, 200) });
+        await new Promise((r) => setTimeout(r, Math.min(2000 * (attempt + 1), 15000)));
+      }
+    }
+  }
+
+  throw lastError || new Error('LLM call failed after all retries');
+}
+
+module.exports = {
+  loadProviderConfig,
+  resolveProfile,
+  resolveForDecomposition,
+  callLLM,
+  DEFAULT_PROFILES
+};

@@ -1,24 +1,80 @@
 #!/usr/bin/env node
+
 /**
- * run-ingest.js — 手动输入链接，自动拆解为 Markdown 知识卡 + Mermaid DAG。
- * 用法:
- *   node scripts/ingest/run-ingest.js --url https://github.com/xxx/yyy --mode engineering-dag
+ * AegisFlow 内容采集与工程拆解引擎。
+ *
+ * 支持两种模式：
+ *   1. wiki (默认)  — 通用 URL 采集，生成知识卡片
+ *   2. engineering-decomposition — GitHub URL 工程拆解，调用 LLM 做深度分析
+ *
+ * 工程拆解模式：
+ *   - 有 API key  → analysis_mode: llm   → 调用 LLM 做真正的工程拆解
+ *   - 无 API key  → analysis_mode: fallback_template → 基于模板生成低质量卡片
+ *   - dry-run     → analysis_mode: dry_run  → 不调用任何外部 API
+ *
+ * 输出：
+ *   - knowledge/daily-reading/repo-cards/YYYY-MM-DD-owner-repo.md
+ *   - knowledge/daily-reading/ingested/YYYY-MM-DD-slug.md (通用 URL)
+ *
+ * 使用方式：
+ *   node scripts/ingest/run-ingest.js --url https://github.com/volcengine/OpenViking --mode engineering-decomposition
+ *   node scripts/ingest/run-ingest.js --url https://github.com/volcengine/OpenViking --mode engineering-decomposition --dry-run
  *   node scripts/ingest/run-ingest.js --url https://example.com/article --mode wiki
  */
+
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '../..');
-const INGEST_DIR = path.join(ROOT, 'knowledge', 'daily-reading', 'ingested');
-const COMPONENT_DIR = path.join(ROOT, 'knowledge', 'engineering-components');
+const OUTPUT_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
+const REPO_CARDS_DIR = path.join(OUTPUT_DIR, 'repo-cards');
+const INGESTED_DIR = path.join(OUTPUT_DIR, 'ingested');
+
+// 动态加载，避免循环依赖
+let providerResolver = null;
+let fetchRepoEvidence = null;
+let buildRepoMap = null;
+
+function loadModules() {
+  try {
+    providerResolver = require('../../packages/model-router/provider-resolver');
+  } catch (_) {
+    providerResolver = {
+      resolveForDecomposition: () => ({ canCallLLM: false, mode: 'no_module', reason: 'model-router not found' })
+    };
+  }
+  try {
+    fetchRepoEvidence = require('./github/fetch-repo-evidence');
+  } catch (_) {
+    fetchRepoEvidence = {
+      fetchRepoEvidence: async () => {
+        throw new Error('fetch-repo-evidence module not found');
+      },
+      parseRepoUrl: (url) => {
+        const parts = String(url || '').replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '').split('/');
+        return parts.length >= 2 ? { owner: parts[0], repo: parts[1], fullName: `${parts[0]}/${parts[1]}` } : null;
+      }
+    };
+  }
+  try {
+    buildRepoMap = require('./github/build-repo-map');
+  } catch (_) {
+    buildRepoMap = {
+      buildPromptContext: (e) => JSON.stringify(e).slice(0, 3000),
+      generateFallbackDag: () => 'flowchart TD\n  Repo --> Readme\n  Readme --> Analysis'
+    };
+  }
+}
+
+// --- 工具函数 ---
 
 function nowIso() {
   return new Date().toISOString();
 }
 
-function todayKey() {
-  return nowIso().slice(0, 10);
+function todayKey(date = new Date()) {
+  return date.toISOString().slice(0, 10);
 }
 
 function ensureDir(dirPath) {
@@ -41,40 +97,35 @@ function slugify(value, fallback = 'item') {
   return cleaned || fallback;
 }
 
-function safeMermaid(value) {
-  return String(value || '').replace(/["<>[\]]/g, '').slice(0, 60);
+function compact(value, limit = 800) {
+  const normalized = String(value || '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= limit) return normalized;
+  return `${normalized.slice(0, limit - 1).trim()}...`;
 }
 
-async function fetchGithubRepo(url) {
-  const repo = String(url).replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '');
-  const apiUrl = `https://api.github.com/repos/${repo}`;
-  const headers = { 'user-agent': 'AegisFlow-Ingest/0.2' };
-  if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-
-  const repoRes = await fetch(apiUrl, { headers });
-  const repoData = repoRes.ok ? await repoRes.json() : null;
-  const readmeRes = await fetch(`${apiUrl}/readme`, { headers });
-  const readmeData = readmeRes.ok ? await readmeRes.json() : null;
-  const contentsRes = await fetch(`${apiUrl}/contents`, { headers });
-  const contentsData = contentsRes.ok ? await contentsRes.json() : [];
-
-  return {
-    repo: repoData,
-    readme: readmeData ? Buffer.from(readmeData.content, 'base64').toString('utf8') : null,
-    contents: contentsData
-  };
+function safeMermaidLabel(value) {
+  return String(value || '').replace(/["<>]/g, '').slice(0, 72);
 }
 
-async function fetchUrlContent(url) {
-  const res = await fetch(url, {
-    headers: { 'user-agent': 'AegisFlow-Ingest/0.2' }
+function safeJson(value, fallback = '') {
+  return String(value || fallback).replace(/"/g, '\\"').replace(/\n/g, '\\n');
+}
+
+// --- 通用 URL 采集（wiki 模式）---
+
+async function fetchUrl(url) {
+  const response = await fetch(url, {
+    headers: {
+      'User-Agent': 'AegisFlow-Ingest/0.2',
+      Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.8'
+    }
   });
-  if (!res.ok) throw new Error(`fetch failed ${res.status}`);
-  return res.text();
+  if (!response.ok) throw new Error(`fetch failed ${response.status}`);
+  return response.text();
 }
 
-function stripHtml(html) {
-  return String(html || '')
+function stripHtml(value) {
+  return String(value || '')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
@@ -82,190 +133,812 @@ function stripHtml(html) {
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function generateGithubDag(repoData, readmeText, contents) {
-  const files = (contents || []).map((item) => item.name);
-  const entries = files.filter((f) => /^(index|main|app|server)\.\w+$/i.test(f));
-  const dirs = (contents || []).filter((item) => item.type === 'dir').map((item) => item.name);
+async function ingestUrl(url) {
+  const raw = await fetchUrl(url);
+  const isHtml = /<html|<head|<body|<title/i.test(raw.slice(0, 500));
+  const text = isHtml ? stripHtml(raw) : raw;
 
-  return [
+  const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? stripHtml(titleMatch[1]) : (text.match(/^#\s+(.+)$/m)?.[1] || url);
+
+  const mermaid = [
     'flowchart TD',
-    `  Repo["${safeMermaid(repoData?.full_name || 'unknown')}"] --> Readme["README 摘要"]`,
-    ...(entries.length ? entries.map((e) => `  Readme --> Entry["入口: ${safeMermaid(e)}"]`) : ['  Readme --> Entry["入口判断"]']),
-    ...(dirs.slice(0, 5).map((d, i) => `  Entry --> D${i}["${safeMermaid(d)}"]`)),
-    ...dirs.slice(0, 4).map((d, i) => `  D${i} --> R${i}["可迁移经验"]`),
-    `  Entry --> Analysis["工程组件归类"]`
+    '  Source["Source"] --> Extract["Extract"]',
+    '  Extract --> KeyPoint["Key Point"]',
+    '  KeyPoint --> Component["Component"]',
+    '  Component --> Action["Action"]',
+    '  Action --> Review["Review"]'
   ].join('\n');
-}
-
-function generateWikiDag(title) {
-  return [
-    'flowchart TD',
-    `  Source["来源"] --> Extract["${safeMermaid(title)}"]`,
-    '  Extract --> KeyPoint["核心观点"]',
-    '  KeyPoint --> Component["工程组件视角"]',
-    '  Component --> Action["可验证行动"]',
-    '  Action --> Review["费曼复述"]'
-  ].join('\n');
-}
-
-function renderIngestCard(item, dateKey) {
-  const frontmatter = [
-    '---',
-    `title: "${String(item.title).replace(/"/g, '\\"')}"`,
-    'page_type: "ingested_card"',
-    `source_type: "${item.sourceType}"`,
-    `source_url: "${String(item.sourceUrl).replace(/"/g, '\\"')}"`,
-    `date: "${dateKey}"`,
-    'status: "draft"',
-    'publish: false',
-    `ingested_at: "${nowIso()}"`,
-    '---',
-    ''
-  ].join('\n');
-
-  return [
-    frontmatter,
-    `# ${item.title}`,
-    '',
-    '## Source',
-    '',
-    `- ${item.sourceUrl}`,
-    '',
-    '## Summary',
-    '',
-    item.summary || '等待人工审阅。',
-    '',
-    '## Engineering DAG',
-    '',
-    '```mermaid',
-    item.mermaid,
-    '```',
-    '',
-    '## Component Analysis',
-    '',
-    '- 数据层: 涉及存储、缓存、索引或同步机制。',
-    '- 工程层: 体现模块边界、测试、部署或可观测性。',
-    '- 前端层: H5、交互、懒加载或可视化。',
-    '- 自动化层: 可转为脚本、skill 或定时任务。',
-    '',
-    '## Feynman Prompt',
-    '',
-    `用 3 句话解释 ${item.title}，然后补一个今天能验证的小动作。`,
-    ''
-  ].join('\n');
-}
-
-async function ingestGithub(url, options = {}) {
-  const data = await fetchGithubRepo(url);
-
-  const readmeSummary = data.readme
-    ? data.readme.slice(0, 800).replace(/\n/g, ' ')
-    : (data.repo?.description || '');
-
-  const title = data.repo?.full_name || url.split('/').pop() || 'unknown';
-  const summary = [
-    `Description: ${data.repo?.description || 'N/A'}`,
-    `Language: ${data.repo?.language || 'unknown'}`,
-    `Stars: ${data.repo?.stargazers_count || 0}`,
-    `Topics: ${(data.repo?.topics || []).slice(0, 5).join(', ')}`,
-    `README: ${readmeSummary}`
-  ].join('\n');
-
-  const mermaid = generateGithubDag(data.repo, data.readme, data.contents);
-
-  return {
-    title,
-    sourceType: 'github',
-    sourceUrl: url,
-    summary,
-    mermaid,
-    repoMeta: {
-      language: data.repo?.language,
-      stars: data.repo?.stargazers_count,
-      topics: (data.repo?.topics || []).slice(0, 5),
-      dirs: (data.contents || []).filter((item) => item.type === 'dir').map((item) => item.name).slice(0, 8)
-    }
-  };
-}
-
-async function ingestUrl(url, options = {}) {
-  const content = await fetchUrlContent(url);
-  const isHtml = /<html|<body|<title/i.test(content.slice(0, 500));
-  const text = isHtml ? stripHtml(content) : content;
-  const titleMatch = isHtml
-    ? content.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
-    : content.match(/^#\s+(.+)$/m);
-  const title = titleMatch?.[1]?.trim() || url.split('/').pop() || 'untitled';
 
   return {
     title,
     sourceType: 'url',
     sourceUrl: url,
-    summary: text.slice(0, 900).replace(/\s+/g, ' ').trim(),
-    mermaid: generateWikiDag(title),
-    contentType: isHtml ? 'html' : 'plain'
+    summary: compact(text, 900),
+    mermaid,
+    contentType: isHtml ? 'text/html' : 'text/plain'
   };
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const url = args.includes('--url') ? args[args.indexOf('--url') + 1] : '';
-  const mode = args.includes('--mode') ? args[args.indexOf('--mode') + 1] : 'wiki';
-  const dateKey = args.includes('--date') ? args[args.indexOf('--date') + 1] : todayKey();
+// --- GitHub 工程拆解模式 ---
 
-  if (args.includes('--help') || args.includes('-h')) {
-    console.log('用法: node scripts/ingest/run-ingest.js --url <URL> [--mode engineering-dag|wiki] [--date YYYY-MM-DD]');
-    console.log('');
-    console.log('模式:');
-    console.log('  engineering-dag  GitHub 仓库拆解为工程组件 DAG');
-    console.log('  wiki             通用 URL 拆解为知识卡 + Mermaid DAG（默认）');
-    process.exit(0);
+/**
+ * 生成高质量的工程拆解 Mermaid DAG（LLM 模式下由 LLM 输出，这里仅作 fallback）。
+ */
+function generateGithubDag(evidence) {
+  if (buildRepoMap && typeof buildRepoMap.generateFallbackDag === 'function') {
+    return buildRepoMap.generateFallbackDag(evidence);
   }
+  // 最简 fallback
+  return [
+    'flowchart TD',
+    `  Repo["${safeMermaidLabel(evidence.meta?.full_name || evidence.target?.repo || 'Repo')}"] --> Readme["README"]`,
+    '  Readme --> Analysis["分析"]',
+    '  Analysis --> Components["工程组件"]',
+    '  Analysis --> Thoughts["工程思想"]',
+    '  Analysis --> Uncertainty["不确定点"]',
+    '  Components --> Transfer["可迁移"]',
+    '  Transfer --> PersonalOS["Personal OS 映射"]'
+  ].join('\n');
+}
+
+/**
+ * 调用 LLM 进行工程拆解。
+ * 返回结构化的 decomposition 对象。
+ */
+async function callLLMDecomposition(evidence, providerConfig, decompositionPrompt) {
+  const provider = providerConfig.provider;
+  const promptContext = buildRepoMap
+    ? buildRepoMap.buildPromptContext(evidence)
+    : JSON.stringify(evidence, null, 2).slice(0, 8000);
+
+  const systemPrompt = decompositionPrompt;
+  const userPrompt = promptContext;
+
+  try {
+    const rawResponse = await providerResolver.callLLM(
+      provider,
+      systemPrompt,
+      userPrompt,
+      {
+        maxRetries: 2,
+        requestTimeoutMs: 120000,
+        temperature: 0.2,
+        responseFormat: 'json_object',
+        emit: (event, data) => {
+          console.error(`[llm] ${event}:`, JSON.stringify(data).slice(0, 200));
+        }
+      }
+    );
+
+    // 尝试解析 JSON
+    let parsed;
+    try {
+      parsed = JSON.parse(rawResponse);
+    } catch (_) {
+      // 尝试从文本中提取 JSON
+      const jsonMatch = rawResponse.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+      } else {
+        throw new Error('LLM response is not valid JSON');
+      }
+    }
+
+    return {
+      decomposition: parsed,
+      rawResponse: rawResponse.slice(0, 500),
+      mode: 'llm'
+    };
+  } catch (error) {
+    throw new Error(`LLM decomposition failed: ${String(error.message || error).slice(0, 300)}`);
+  }
+}
+
+/**
+ * 构建 fallback decomposition（无 LLM 时使用）。
+ * 这不是硬编码 DAG——它基于实际采集到的证据动态生成。
+ */
+function buildFallbackDecomposition(evidence) {
+  const meta = evidence.meta || {};
+  const rootDirNames = (evidence.root_tree || [])
+    .filter((f) => f.type === 'dir')
+    .map((f) => f.name);
+
+  const manifestKeys = Object.keys(evidence.package_manifests || {});
+
+  return {
+    problem: {
+      surface_problem: meta.description || '（从 README 和 repo 描述中提取）',
+      real_problem: '（需要 LLM 分析。当前为 fallback 模式，无法推断真实工程问题。）',
+      target_users: [],
+      success_metrics: [],
+      competing_solutions: []
+    },
+    constraints: {
+      runtime: meta.language || '未知',
+      deployment: '（未分析）',
+      latency: '（未分析）',
+      reliability: '（未分析）',
+      cost: '（未分析）',
+      privacy: '（未分析）',
+      extensibility: '（未分析）',
+      developer_experience: '（未分析）',
+      license: evidence.license || '未检测'
+    },
+    engineering_components: rootDirNames.slice(0, 6).map((name) => ({
+      name: name,
+      category: 'unknown',
+      evidence: `根目录存在 ${name}/ 目录`,
+      role: '（需要 LLM 分析）',
+      why_needed: '（需要 LLM 分析）',
+      alternatives: [],
+      transferable_to_personal_os: false
+    })),
+    architecture_flow: {
+      inputs: [],
+      core_modules: rootDirNames.slice(0, 5),
+      state: [],
+      storage: manifestKeys.length > 0 ? manifestKeys : [],
+      adapters: [],
+      outputs: [],
+      observability: (evidence.workflows || []).length > 0 ? ['GitHub Actions'] : [],
+      failure_modes: ['（未分析）']
+    },
+    engineering_thoughts: [],
+    personal_os_mapping: {
+      can_reuse: [],
+      should_not_reuse: [],
+      integration_mode: '（需要 LLM 分析）',
+      risk: ['分析质量 low（fallback 模式），不建议直接复用']
+    },
+    mermaid: {
+      component_dag: 'flowchart TD\n  Repo --> Readme\n  Readme --> Unknown["需要 LLM 分析"]',
+      runtime_sequence: 'sequenceDiagram\n  participant R as Repo\n  R->>R: （fallback 模式，无法生成运行时序列）',
+      data_flow: 'flowchart LR\n  Input --> Unknown["需要 LLM 分析"]'
+    },
+    codex_deep_read: {
+      worth: false,
+      questions: ['（fallback 模式，无法生成深读问题。请配置 API key 后重试。）'],
+      files_to_read: (evidence.root_tree || []).filter((f) => f.type === 'file').slice(0, 5).map((f) => f.name)
+    },
+    uncertainty: [
+      {
+        topic: '全局',
+        why: 'analysis_mode=fallback_template，未调用 LLM 进行实际分析',
+        what_needed: '配置 config/providers.local.json 中的 API key'
+      }
+    ]
+  };
+}
+
+/**
+ * 渲染工程拆解 Markdown 卡片。
+ */
+function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta) {
+  const d = decomposition;
+  const p = d.problem || {};
+  const c = d.constraints || {};
+  const components = d.engineering_components || [];
+  const thoughts = d.engineering_thoughts || [];
+  const flow = d.architecture_flow || {};
+  const pm = d.personal_os_mapping || {};
+  const mermaid = d.mermaid || {};
+  const codex = d.codex_deep_read || {};
+  const uncertainty = d.uncertainty || [];
+
+  const repoName = evidence.meta?.full_name || evidence.target?.repo || 'unknown';
+
+  const lines = [
+    '---',
+    `title: "GitHub 工程拆解：${safeJson(repoName)}"`,
+    'page_type: "github_engineering_decomposition"',
+    `source_type: "github"`,
+    `source_url: "${safeJson(evidence.target?.url || '')}"`,
+    `date: "${resultMeta.date}"`,
+    'status: "inbox"',
+    'publish: false',
+    `analysis_mode: "${resultMeta.analysisMode}"`,
+    `analysis_quality: "${resultMeta.analysisMode === 'llm' ? 'normal' : 'low'}"`,
+    `model_profile: "${safeJson(resultMeta.modelProfile || 'none')}"`,
+    `created: "${nowIso()}"`,
+    `tags: ["github", "engineering-decomposition", "${safeJson(repoName.split('/')[0] || '')}"]`,
+    '---',
+    '',
+    `# 工程拆解：${repoName}`,
+    '',
+    '## 一句话判断',
+    '',
+    p.surface_problem || '（未分析）',
+    '',
+    '## 解决的问题',
+    '',
+    '### 表面问题',
+    '',
+    p.surface_problem || '（未分析）',
+    '',
+    '### 真实工程问题',
+    '',
+    p.real_problem || '（未分析）',
+    '',
+    '### 目标用户',
+    '',
+    (p.target_users || []).length > 0
+      ? p.target_users.map((u) => `- ${u}`).join('\n')
+      : '- （未分析）',
+    '',
+    '### 竞品/替代方案',
+    '',
+    (p.competing_solutions || []).length > 0
+      ? p.competing_solutions.map((s) => `- ${s}`).join('\n')
+      : '- （未分析）',
+    '',
+    '## 工程约束',
+    '',
+    `| 约束维度 | 描述 |`,
+    `|---|---|`,
+    `| 运行时 | ${c.runtime || '（未分析）'} |`,
+    `| 部署 | ${c.deployment || '（未分析）'} |`,
+    `| 延迟 | ${c.latency || '（未分析）'} |`,
+    `| 可靠性 | ${c.reliability || '（未分析）'} |`,
+    `| 成本 | ${c.cost || '（未分析）'} |`,
+    `| 隐私 | ${c.privacy || '（未分析）'} |`,
+    `| 扩展性 | ${c.extensibility || '（未分析）'} |`,
+    `| 开发体验 | ${c.developer_experience || '（未分析）'} |`,
+    `| 许可证 | ${c.license || '（未分析）'} |`,
+    '',
+    '## 使用的工程组件',
+    '',
+    '| 组件 | 类别 | 解决的问题 | 证据 | 可迁移 |',
+    '|---|---|---|---|---|',
+    ...components.map((comp) =>
+      `| ${comp.name} | ${comp.category || 'unknown'} | ${comp.why_needed || '（未分析）'} | ${comp.evidence || '（无）'} | ${comp.transferable_to_personal_os ? '✓' : '✗'} |`
+    ),
+    components.length === 0 ? '| （未检测到） | - | - | - | - |' : '',
+    '',
+    '## 架构流程',
+    '',
+    '### 输入',
+    (flow.inputs || []).length > 0 ? flow.inputs.map((i) => `- ${i}`).join('\n') : '- （未分析）',
+    '',
+    '### 核心模块',
+    (flow.core_modules || []).length > 0 ? flow.core_modules.map((m) => `- ${m}`).join('\n') : '- （未分析）',
+    '',
+    '### 状态管理',
+    (flow.state || []).length > 0 ? flow.state.map((s) => `- ${s}`).join('\n') : '- （未分析）',
+    '',
+    '### 存储方案',
+    (flow.storage || []).length > 0 ? flow.storage.map((s) => `- ${s}`).join('\n') : '- （未分析）',
+    '',
+    '### 失败模式',
+    (flow.failure_modes || []).length > 0 ? flow.failure_modes.map((f) => `- ${f}`).join('\n') : '- （未分析）',
+    '',
+    '## 核心执行链路',
+    '',
+    '### 组件 DAG',
+    '',
+    '```mermaid',
+    mermaid.component_dag || 'flowchart TD\n  Repo --> Analysis["需要 LLM 分析"]',
+    '```',
+    '',
+    '### 运行时序列',
+    '',
+    '```mermaid',
+    mermaid.runtime_sequence || 'sequenceDiagram\n  participant R as Repo\n  R->>R: （未生成）',
+    '```',
+    '',
+    '### 数据流',
+    '',
+    '```mermaid',
+    mermaid.data_flow || 'flowchart LR\n  Input --> Unknown["需要 LLM 分析"]',
+    '```',
+    '',
+    '## 工程思想',
+    '',
+    ...(thoughts.length > 0
+      ? thoughts.map((t) => [
+        `### ${t.name}`,
+        '',
+        `- **含义**：${t.meaning || ''}`,
+        `- **解决的问题**：${t.problem_solved || ''}`,
+        `- **代价**：${t.tradeoff || ''}`,
+        `- **可迁移**：${t.transferable ? '是' : '否'}`,
+        ''
+      ].join('\n'))
+      : ['（未分析）', '']),
+    '',
+    '## 对 AegisFlow Personal OS 的可迁移价值',
+    '',
+    '### 可直接复用',
+    (pm.can_reuse || []).length > 0 ? pm.can_reuse.map((r) => `- ${r}`).join('\n') : '- （未分析）',
+    '',
+    '### 不适合迁移',
+    (pm.should_not_reuse || []).length > 0 ? pm.should_not_reuse.map((r) => `- ${r}`).join('\n') : '- （未分析）',
+    '',
+    '### 集成方式',
+    pm.integration_mode || '（未分析）',
+    '',
+    '### 风险',
+    (pm.risk || []).length > 0 ? pm.risk.map((r) => `- ${r}`).join('\n') : '- （未分析）',
+    '',
+    '## 不确定点',
+    '',
+    ...(uncertainty.length > 0
+      ? uncertainty.map((u) => [
+        `### ${u.topic}`,
+        '',
+        `- **原因**：${u.why || ''}`,
+        `- **需要的信息**：${u.what_needed || ''}`,
+        ''
+      ].join('\n'))
+      : ['（无）', '']),
+    '',
+    '## 建议交给 Codex 深读的问题',
+    '',
+    `- 是否值得深读：${codex.worth ? '是' : '否'}`,
+    '',
+    ...(codex.questions || []).length > 0
+      ? codex.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
+      : '- （无）',
+    '',
+    '### 建议深读的文件',
+    '',
+    (codex.files_to_read || []).length > 0
+      ? codex.files_to_read.map((f) => `- ${f}`).join('\n')
+      : '- （无）',
+    '',
+    '## 采集元信息',
+    '',
+    `- **分析模式**：${resultMeta.analysisMode}`,
+    `- **分析质量**：${resultMeta.analysisMode === 'llm' ? 'normal' : 'low'}`,
+    `- **模型配置**：${resultMeta.modelProfile || 'none'}`,
+    `- **采集时间**：${evidence.target?.fetched_at || nowIso()}`,
+    `- **证据来源**：GitHub API (README, directory tree, package manifests, docs, examples, workflows)`,
+    `- **采集错误**：${(evidence.errors || []).length}`,
+    ...(evidence.errors || []).slice(0, 5).map((e) => `  - ${e.source}: ${e.error}`),
+    '',
+    '## 原始证据摘要',
+    '',
+    '```json',
+    JSON.stringify({
+      meta: {
+        full_name: evidence.meta?.full_name,
+        description: evidence.meta?.description,
+        language: evidence.meta?.language,
+        stars: evidence.meta?.stargazers_count,
+        topics: evidence.meta?.topics,
+        pushed_at: evidence.meta?.pushed_at
+      },
+      root_tree_dirs: (evidence.root_tree || []).filter((f) => f.type === 'dir').map((f) => f.name),
+      root_tree_files: (evidence.root_tree || []).filter((f) => f.type === 'file').map((f) => f.name).slice(0, 20),
+      package_manifests: Object.keys(evidence.package_manifests || {}),
+      docs_files: evidence.docs_summary?.files || [],
+      examples_files: evidence.examples_summary?.files || [],
+      workflows: evidence.workflows || [],
+      license: evidence.license,
+      topics: evidence.topics
+    }, null, 2),
+    '```',
+    ''
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * 渲染通用 URL 采集卡片。
+ */
+function renderWikiCard(data, dateKey) {
+  return [
+    '---',
+    `title: "${safeJson(data.title)}"`,
+    'page_type: "ingested_card"',
+    `source_type: "${safeJson(data.sourceType)}"`,
+    `source_url: "${safeJson(data.sourceUrl || '')}"`,
+    `date: "${dateKey}"`,
+    'status: "draft"',
+    'publish: false',
+    `ingested_at: "${nowIso()}"`,
+    '---',
+    '',
+    `# ${data.title}`,
+    '',
+    '## Source',
+    '',
+    `[${data.sourceUrl}](${data.sourceUrl})`,
+    '',
+    '## Summary',
+    '',
+    data.summary || '（无内容）',
+    '',
+    '## Engineering DAG',
+    '',
+    '```mermaid',
+    data.mermaid || 'flowchart TD\n  Source --> Analysis',
+    '```',
+    '',
+    '## Component Analysis',
+    '',
+    '- 数据层: （待分析）',
+    '- 工程层: （待分析）',
+    '- 前端层: （待分析）',
+    '- 自动化层: （待分析）',
+    '',
+    '## Feynman Prompt',
+    '',
+    `用 3 句话解释：${data.title}。然后给出一个可验证的小动作。`,
+    ''
+  ].join('\n');
+}
+
+// --- 主入口 ---
+
+async function runIngest(options = {}) {
+  loadModules();
+
+  const {
+    url,
+    mode = 'wiki',
+    date = todayKey(),
+    dryRun = false,
+    profile = 'repo-analyzer'
+  } = options;
 
   if (!url) {
-    console.error('用法: node scripts/ingest/run-ingest.js --url <URL> [--mode engineering-dag|wiki]');
-    process.exit(1);
+    throw new Error('--url is required');
   }
 
-  ensureDir(INGEST_DIR);
+  const isGithub = url.includes('github.com');
+  const isDecomp = mode === 'engineering-decomposition';
 
-  let item;
+  ensureDir(OUTPUT_DIR);
+  ensureDir(INGESTED_DIR);
+  ensureDir(REPO_CARDS_DIR);
+
+  // 读取工程拆解 prompt
+  let decompositionPrompt = '';
   try {
-    if (url.includes('github.com')) {
-      item = await ingestGithub(url, { mode });
-    } else {
-      item = await ingestUrl(url, { mode });
-    }
-  } catch (error) {
-    console.error(JSON.stringify({ ok: false, error: String(error.message || error).slice(0, 400) }, null, 2));
-    process.exit(1);
+    decompositionPrompt = fs.readFileSync(
+      path.join(ROOT, 'prompts', 'ingest', 'github-engineering-decomposition.md'),
+      'utf8'
+    );
+  } catch (_) {
+    decompositionPrompt = 'You are an engineering decomposition expert. Analyze the GitHub repo evidence and output structured JSON.';
   }
 
-  const slug = slugify(item.title, sha(url));
-  const cardPath = path.join(INGEST_DIR, `${dateKey}-${slug}.md`);
-  fs.writeFileSync(cardPath, renderIngestCard(item, dateKey));
+  /* ====== 模式 1：engineering-decomposition ====== */
+  if (isDecomp && isGithub) {
+    const parsed = fetchRepoEvidence.parseRepoUrl(url);
+    if (!parsed) {
+      throw new Error(`Cannot parse GitHub URL: ${url}`);
+    }
 
-  const result = {
-    ok: true,
-    date: dateKey,
-    title: item.title,
-    sourceType: item.sourceType,
-    sourceUrl: item.sourceUrl,
-    cardPath: path.relative(ROOT, cardPath),
-    mermaid: item.mermaid,
-    summary: item.summary.slice(0, 200)
-  };
+    const resultMeta = {
+      date,
+      analysisMode: 'dry_run',
+      modelProfile: 'none'
+    };
 
-  console.log(JSON.stringify(result, null, 2));
+    // Dry-run 模式
+    if (dryRun) {
+      return {
+        ok: true,
+        date,
+        title: parsed.fullName,
+        sourceType: 'github',
+        sourceUrl: url,
+        mode: 'engineering-decomposition',
+        analysisMode: 'dry_run',
+        analysisQuality: 'low',
+        message: 'Dry-run mode: no external API calls made'
+      };
+    }
+
+    // 解析模型配置
+    const modelConfig = providerResolver.resolveForDecomposition(profile);
+    resultMeta.modelProfile = modelConfig.profileUsed || profile;
+
+    if (!modelConfig.canCallLLM) {
+      // 无 LLM → fallback
+      resultMeta.analysisMode = 'fallback_template';
+    } else {
+      resultMeta.analysisMode = 'llm';
+    }
+
+    // 采集证据
+    console.error(`[ingest] Fetching evidence for ${parsed.fullName}...`);
+    let evidence;
+    try {
+      evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
+    } catch (err) {
+      return {
+        ok: false,
+        date,
+        title: parsed.fullName,
+        sourceType: 'github',
+        sourceUrl: url,
+        mode: 'engineering-decomposition',
+        analysisMode: 'failed',
+        error: `Evidence collection failed: ${String(err.message || err).slice(0, 500)}`
+      };
+    }
+
+    // 执行拆解
+    let decomposition;
+    console.error(`[ingest] Decomposition mode: ${resultMeta.analysisMode}`);
+
+    if (resultMeta.analysisMode === 'llm') {
+      try {
+        const result = await callLLMDecomposition(evidence, modelConfig, decompositionPrompt);
+        decomposition = result.decomposition;
+      } catch (err) {
+        console.error(`[ingest] LLM decomposition failed, falling back: ${String(err.message || err).slice(0, 200)}`);
+        resultMeta.analysisMode = 'fallback_template';
+        resultMeta.modelProfile = 'none';
+        resultMeta.llmError = String(err.message || err).slice(0, 300);
+      }
+    }
+
+    // Fallback 模式
+    if (!decomposition) {
+      decomposition = buildFallbackDecomposition(evidence);
+    }
+
+    // 生成 Mermaid（如果 LLM 没有输出）
+    if (!(decomposition.mermaid || {}).component_dag) {
+      decomposition.mermaid = decomposition.mermaid || {};
+      decomposition.mermaid.component_dag = generateGithubDag(evidence);
+    }
+
+    // 写入 Markdown
+    const cardPath = path.join(
+      REPO_CARDS_DIR,
+      `${date}-${slugify(parsed.fullName)}.md`
+    );
+    const cardContent = renderEngineeringDecompositionCard(decomposition, evidence, resultMeta);
+    fs.writeFileSync(cardPath, cardContent, 'utf8');
+
+    // 同时写入 ingested 目录作索引
+    const ingestedPath = path.join(
+      INGESTED_DIR,
+      `${date}-${slugify(parsed.fullName)}.md`
+    );
+    // 写入一个简短的索引文件
+    const indexContent = [
+      '---',
+      `title: "Index: ${safeJson(parsed.fullName)}"`,
+      'page_type: "decomposition_index"',
+      `decomposition_path: "${path.relative(ROOT, cardPath).replace(/\\/g, '/')}"`,
+      `date: "${date}"`,
+      `analysis_mode: "${resultMeta.analysisMode}"`,
+      '---',
+      '',
+      `Full decomposition → [${path.relative(ROOT, cardPath).replace(/\\/g, '/')}](${path.relative(ROOT, cardPath).replace(/\\/g, '/')})`,
+      ''
+    ].join('\n');
+    fs.writeFileSync(ingestedPath, indexContent, 'utf8');
+
+    // 返回结果
+    return {
+      ok: true,
+      date,
+      title: parsed.fullName,
+      sourceType: 'github',
+      sourceUrl: url,
+      mode: 'engineering-decomposition',
+      analysisMode: resultMeta.analysisMode,
+      analysisQuality: resultMeta.analysisMode === 'llm' ? 'normal' : 'low',
+      modelProfile: resultMeta.modelProfile,
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
+      ingestedPath: path.relative(ROOT, ingestedPath).replace(/\\/g, '/'),
+      componentsDetected: (decomposition.engineering_components || []).length,
+      thoughtsDetected: (decomposition.engineering_thoughts || []).length,
+      uncertaintyItems: (decomposition.uncertainty || []).length,
+      hasMermaidDag: !!(decomposition.mermaid || {}).component_dag,
+      hasMermaidSequence: !!(decomposition.mermaid || {}).runtime_sequence,
+      hasMermaidDataflow: !!(decomposition.mermaid || {}).data_flow,
+      llmError: resultMeta.llmError || null,
+      evidenceErrors: (evidence.errors || []).length
+    };
+  }
+
+  /* ====== 模式 2：wiki（通用 URL） ====== */
+  if (mode === 'wiki' && !isGithub) {
+    if (dryRun) {
+      return {
+        ok: true,
+        date,
+        sourceType: 'url',
+        sourceUrl: url,
+        mode: 'wiki',
+        message: 'Dry-run mode: no fetch performed'
+      };
+    }
+
+    let cardData;
+    try {
+      cardData = await ingestUrl(url);
+    } catch (err) {
+      return {
+        ok: false,
+        date,
+        sourceType: 'url',
+        sourceUrl: url,
+        mode: 'wiki',
+        error: `Fetch failed: ${String(err.message || err).slice(0, 500)}`
+      };
+    }
+
+    const cardPath = path.join(
+      INGESTED_DIR,
+      `${date}-${slugify(cardData.title)}.md`
+    );
+    fs.writeFileSync(cardPath, renderWikiCard(cardData, date), 'utf8');
+
+    return {
+      ok: true,
+      date,
+      title: cardData.title,
+      sourceType: 'url',
+      sourceUrl: url,
+      mode: 'wiki',
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
+      hasMermaid: !!cardData.mermaid
+    };
+  }
+
+  // mode=wiki 但给了 GitHub URL → 使用通用 GitHub 采集
+  if (mode === 'wiki' && isGithub) {
+    if (dryRun) {
+      return {
+        ok: true,
+        date,
+        sourceType: 'github',
+        sourceUrl: url,
+        mode: 'wiki',
+        message: 'Dry-run mode: no fetch performed'
+      };
+    }
+
+    const parsed = fetchRepoEvidence.parseRepoUrl(url);
+    let evidence;
+    try {
+      evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
+    } catch (err) {
+      return {
+        ok: false,
+        date,
+        title: parsed ? parsed.fullName : url,
+        sourceType: 'github',
+        sourceUrl: url,
+        mode: 'wiki',
+        error: `Evidence collection failed: ${String(err.message || err).slice(0, 500)}`
+      };
+    }
+
+    const title = evidence.meta?.full_name || (parsed ? parsed.fullName : url);
+    const summary = compact(
+      `${evidence.meta?.description || 'No description'} | Stars: ${evidence.meta?.stargazers_count || 0} | Language: ${evidence.meta?.language || 'unknown'}`,
+      900
+    );
+    const mermaid = generateGithubDag(evidence);
+
+    const cardPath = path.join(
+      INGESTED_DIR,
+      `${date}-${slugify(title)}.md`
+    );
+    const wikiCard = [
+      '---',
+      `title: "${safeJson(title)}"`,
+      'page_type: "ingested_card"',
+      'source_type: "github"',
+      `source_url: "${safeJson(url)}"`,
+      `date: "${date}"`,
+      'status: "draft"',
+      'publish: false',
+      `ingested_at: "${nowIso()}"`,
+      '---',
+      '',
+      `# ${title}`,
+      '',
+      '## Source',
+      '',
+      `[${url}](${url})`,
+      '',
+      '## Summary',
+      '',
+      summary,
+      '',
+      '## Engineering DAG',
+      '',
+      '```mermaid',
+      mermaid,
+      '```',
+      '',
+      '## Feynman Prompt',
+      '',
+      `用 3 句话解释 ${title} 这个仓库做了什么，然后给出一个可验证的小动作。`,
+      ''
+    ].join('\n');
+    fs.writeFileSync(cardPath, wikiCard, 'utf8');
+
+    return {
+      ok: true,
+      date,
+      title,
+      sourceType: 'github',
+      sourceUrl: url,
+      mode: 'wiki',
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
+      hasMermaid: true
+    };
+  }
+
+  throw new Error(`Unsupported mode: ${mode} for URL: ${url}`);
 }
 
-main().catch((error) => {
-  console.error(JSON.stringify({ ok: false, error: String(error.message || error).slice(0, 400) }, null, 2));
-  process.exit(1);
-});
+// --- CLI ---
 
-module.exports = { ingestGithub, ingestUrl };
+function showHelp() {
+  console.log([
+    'AegisFlow Ingest — 内容采集与工程拆解引擎',
+    '',
+    'Usage: node scripts/ingest/run-ingest.js --url <URL> [options]',
+    '',
+    'Options:',
+    '  --url <URL>              要采集的 URL（必填）',
+    '  --mode <mode>            采集模式：wiki（默认）| engineering-decomposition',
+    '  --date <YYYY-MM-DD>      日期（默认当天）',
+    '  --dry-run                不调用外部 API，仅验证参数',
+    '  --profile <name>         工程拆解使用的 model profile（默认 repo-analyzer）',
+    '  --help                   显示此帮助信息',
+    '',
+    'Examples:',
+    '  # 通用 URL 采集',
+    '  node scripts/ingest/run-ingest.js --url https://example.com/article --mode wiki',
+    '',
+    '  # GitHub 工程拆解（dry-run）',
+    '  node scripts/ingest/run-ingest.js --url https://github.com/volcengine/OpenViking --mode engineering-decomposition --dry-run',
+    '',
+    '  # GitHub 工程拆解（有 API key 时使用 LLM）',
+    '  node scripts/ingest/run-ingest.js --url https://github.com/volcengine/OpenViking --mode engineering-decomposition --profile repo-analyzer'
+  ].join('\n'));
+  process.exit(0);
+}
+
+function parseArgs(argv) {
+  const options = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') { showHelp(); return options; }
+    else if (arg === '--url') options.url = argv[++i];
+    else if (arg === '--mode') options.mode = argv[++i];
+    else if (arg === '--date') options.date = argv[++i];
+    else if (arg === '--dry-run') options.dryRun = true;
+    else if (arg === '--profile') options.profile = argv[++i];
+  }
+  return options;
+}
+
+if (require.main === module) {
+  const opts = parseArgs(process.argv.slice(2));
+  runIngest(opts)
+    .then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.ok) process.exit(1);
+    })
+    .catch((error) => {
+      console.error(JSON.stringify({
+        ok: false,
+        error: String(error.message || error)
+      }, null, 2));
+      process.exit(1);
+    });
+}
+
+module.exports = { runIngest, parseArgs };
