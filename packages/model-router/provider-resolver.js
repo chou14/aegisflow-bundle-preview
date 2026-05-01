@@ -84,7 +84,9 @@ function extractProvider(profile, profileKey) {
     model,
     apiKey,
     profileKey,
-    hasKey: !!apiKey
+    hasKey: !!apiKey,
+    enableThinking: !!profile.enableThinking,
+    reasoningEffort: profile.reasoningEffort || null
   };
 }
 
@@ -135,7 +137,17 @@ function resolveForDecomposition(profileName = 'repo-analyzer') {
 
 /**
  * 调用 OpenAI-compatible API。
- * 复用 server.js 中的调用模式（不直接引用 server.js 以避免循环依赖）。
+ *
+ * 返回 { content, reasoningContent }：
+ *   - content:         模型输出的文本内容
+ *   - reasoningContent: DeepSeek 思考模式下返回的 reasoning_content，
+ *                       多轮对话时必须传入下一轮 assistant 消息的 reasoning_content 字段。
+ *
+ * 思考模式：
+ *   当 provider.enableThinking 为 true 时，自动在请求体中附加 reasoning_effort 参数。
+ *   DeepSeek API 约束：开启思考模式后，下一轮请求必须将上一轮返回的
+ *   reasoning_content 原封不动传入对应 assistant 消息的 reasoning_content 字段。
+ *   当前为单轮调用实现。若扩展为多轮场景，需在调用方维护 reasoning_content 回传逻辑。
  */
 async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
   const {
@@ -162,6 +174,11 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
           { role: 'user', content: userPrompt }
         ]
       };
+
+      // DeepSeek 思考模式：附加 reasoning_effort
+      if (provider.enableThinking && provider.reasoningEffort) {
+        body.reasoning_effort = provider.reasoningEffort;
+      }
 
       if (responseFormat === 'json_object') {
         body.response_format = { type: 'json_object' };
@@ -192,10 +209,14 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
       }
 
       const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
+      const message = data?.choices?.[0]?.message;
+      const content = message?.content;
       if (!content) throw new Error('LLM returned empty content');
 
-      return content;
+      // 提取 reasoning_content（DeepSeek 思考模式）
+      const reasoningContent = message?.reasoning_content || null;
+
+      return { content, reasoningContent };
     } catch (error) {
       clearTimeout(timer);
       lastError = error;

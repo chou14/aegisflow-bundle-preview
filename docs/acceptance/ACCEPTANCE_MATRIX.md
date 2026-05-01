@@ -19,8 +19,8 @@ This matrix separates deterministic MVP checks from planned external service che
 |---|---|---|---|
 | P2.1 | 采集脚本可解析 | `bash scripts/acceptance/verify_ingest.sh` | `scripts/ingest/run-ingest.js` node --check 通过 |
 | P2.2 | 采集 API 可用 | 同上 | `POST /api/personal-os/ingest-url` 参数校验返回 "url is required" |
-| P2.3 | 支持 --mode engineering-dag | `node scripts/ingest/run-ingest.js --help` | 显示 `--mode` 选项 |
-| P2.4 | GitHub URL 特殊处理 | `node scripts/ingest/run-ingest.js --url https://github.com/... --mode engineering-dag` | 生成 README 摘要 + 目录结构 DAG |
+| P2.3 | 支持 --mode engineering-decomposition | `node scripts/ingest/run-ingest.js --help` | 显示 `--mode` 选项 |
+| P2.4 | GitHub URL 工程拆解 | `node scripts/ingest/run-ingest.js --url https://github.com/... --mode engineering-decomposition` | 生成工程组件、思想、Mermaid DAG、可迁移价值等 |
 
 ## C. Personal OS Phase 1 — Feishu Remote
 

@@ -201,7 +201,7 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
   const userPrompt = promptContext;
 
   try {
-    const rawResponse = await providerResolver.callLLM(
+    const { content: rawResponse, reasoningContent } = await providerResolver.callLLM(
       provider,
       systemPrompt,
       userPrompt,
@@ -215,6 +215,10 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
         }
       }
     );
+
+    if (reasoningContent) {
+      console.error(`[llm] Reasoning tokens received: ${reasoningContent.length} chars`);
+    }
 
     // 尝试解析 JSON
     let parsed;
