@@ -1,0 +1,34 @@
+default_goal:
+  - 自托管优先
+  - Markdown 纯文本优先
+  - Git 可恢复优先
+  - 先做可验证 MVP
+  - 研究、学习、实践闭环
+
+coding_style:
+  language_comments: zh-CN
+  prefer_minimal_change: true
+  avoid_overengineering: true
+  require_tests: true
+
+autonomy:
+  max_daily_cost_usd: 5
+  max_task_hours: 6
+  max_retry_count: 3
+  auto_merge: false
+  auto_publish: false
+  auto_send_external_message: false
+
+risk_gate:
+  low_risk_auto_execute:
+    - create_sandbox
+    - generate_docs
+    - read_public_repo
+    - run_tests
+    - build_preview
+  require_human_approval:
+    - push_main
+    - public_publish
+    - read_private_dirs
+    - send_external_message
+    - high_budget_calls

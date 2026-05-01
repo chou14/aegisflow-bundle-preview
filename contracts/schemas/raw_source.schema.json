@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/contracts/raw_source.schema.json",
+  "title": "RawSource",
+  "type": "object",
+  "required": ["id", "source_type", "uri", "content_hash", "collected_at", "storage_path"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "source_type": { "type": "string", "enum": ["url", "repo", "file", "note", "feed"] },
+    "uri": { "type": "string", "minLength": 1 },
+    "content_hash": { "type": "string", "minLength": 16 },
+    "collected_at": { "type": "string", "format": "date-time" },
+    "storage_path": { "type": "string", "minLength": 1 },
+    "metadata": { "type": "object" }
+  }
+}

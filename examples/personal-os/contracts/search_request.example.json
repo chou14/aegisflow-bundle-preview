@@ -1,0 +1,11 @@
+{
+  "query": "控制论 反馈回路 多 agent",
+  "mode": "hybrid",
+  "scope": ["wiki", "learning", "projects"],
+  "filters": {
+    "status": ["draft", "reviewed"],
+    "tags": ["cybernetics", "agent"]
+  },
+  "explain": true,
+  "limit": 10
+}

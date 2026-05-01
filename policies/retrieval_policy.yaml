@@ -1,0 +1,26 @@
+default_mode: hybrid
+engines:
+  pagefind:
+    scope: public_quartz
+  meilisearch:
+    scope: private_console
+  qdrant:
+    scope: semantic_memory
+  openviking:
+    scope: agent_context
+
+rerank:
+  factors:
+    - relevance
+    - source_confidence
+    - freshness
+    - reviewed_status
+    - learning_relevance
+    - project_relevance
+
+explain:
+  enabled: true
+  show_keyword_hits: true
+  show_semantic_reason: true
+  show_source_refs: true
+  show_agent_context_refs: true

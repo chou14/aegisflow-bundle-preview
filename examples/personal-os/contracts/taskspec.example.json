@@ -1,0 +1,29 @@
+{
+  "id": "task_20260501_001",
+  "task_type": "create_project",
+  "title": "GitHub 项目拆解工具 MVP",
+  "goal": "输入仓库链接，输出结构化拆解 markdown",
+  "inputs": [
+    {
+      "type": "url",
+      "value": "https://github.com/example/repo"
+    }
+  ],
+  "constraints": {
+    "autonomy_level": "L2",
+    "sandbox_required": true,
+    "network_allowlist": [
+      "github.com",
+      "api.github.com"
+    ],
+    "max_budget_usd": 3
+  },
+  "expected_artifacts": [
+    "README.md",
+    "PRD.md",
+    "src/",
+    "tests/",
+    "report.md"
+  ],
+  "status": "created"
+}

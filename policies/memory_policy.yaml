@@ -1,0 +1,22 @@
+canonical_store: markdown_git
+
+markdown:
+  default_status: draft
+  reviewed_required_for_mainline: true
+  require_source_refs: true
+
+openviking:
+  enabled: true
+  role: agent_context_hub
+  allow_write_session_memory: true
+  allow_direct_overwrite_markdown: false
+
+claim_lifecycle:
+  enable_confidence: true
+  enable_supersession: true
+  enable_decay: true
+  require_source_refs: true
+
+sync:
+  markdown_to_openviking: true
+  openviking_to_markdown: suggestion_only

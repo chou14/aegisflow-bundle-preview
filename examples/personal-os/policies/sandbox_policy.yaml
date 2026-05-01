@@ -1,0 +1,22 @@
+default_network: restricted
+allow_domains:
+  - github.com
+  - api.github.com
+  - raw.githubusercontent.com
+  - pypi.org
+  - registry.npmjs.org
+  - repo.maven.apache.org
+
+deny:
+  - read_host_ssh_keys
+  - read_browser_cookies
+  - access_private_dirs
+  - push_to_main
+  - deploy_production
+
+require_approval:
+  - install_system_package
+  - access_private_repo
+  - publish_public_site
+  - send_external_message
+  - spend_over_budget

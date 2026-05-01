@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/contracts/taskspec.schema.json",
+  "title": "TaskSpec",
+  "type": "object",
+  "required": ["id", "task_type", "title", "goal", "inputs", "constraints", "expected_artifacts", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^task_[0-9]{8}_[0-9]{3,}$"
+    },
+    "task_type": {
+      "type": "string",
+      "enum": ["create_project", "analyze_repo", "generate_lesson", "write_wiki", "run_sandbox"]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["type", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["url", "text", "file", "repo"]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "required": ["autonomy_level", "sandbox_required", "max_budget_usd"],
+      "additionalProperties": false,
+      "properties": {
+        "autonomy_level": {
+          "type": "string",
+          "enum": ["L0", "L1", "L2", "L3"]
+        },
+        "sandbox_required": {
+          "type": "boolean"
+        },
+        "network_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "max_budget_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "expected_artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["created", "planned", "running", "blocked", "completed", "failed"]
+    }
+  }
+}

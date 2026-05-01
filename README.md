@@ -1,5 +1,23 @@
 # 20260419 Forge Bundle
 
+## Personal OS Engineering Branch
+
+This branch is now the implementation branch for **AegisFlow Personal OS**.
+It keeps the Forge Bundle workbench intact while adding the first engineering
+package for the Personal OS line:
+
+- `docs/personal-os/`: PRD, architecture, ADRs, implementation roadmap, and acceptance tasks.
+- `contracts/schemas/`: JSON Schemas for shared contracts such as `TaskSpec` and `SearchRequest`.
+- `policies/`: collection, memory, retrieval, sandbox, and personal automation policies.
+- `infra/docker/docker-compose.personal-os.yml`: first-pass local service stack.
+- `apps/`, `packages/`, `services/`, `knowledge-base/`, `sandboxes/`: Phase 0 monorepo skeleton.
+
+Validation:
+
+```bash
+npm run validate:personal-os
+```
+
 ## Public Preview Notice
 
 This repository is a public preview of AegisFlow Forge Bundle.

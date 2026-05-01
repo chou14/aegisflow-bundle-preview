@@ -1,0 +1,24 @@
+default:
+  stop_on_403: true
+  stop_on_429: true
+  stop_on_captcha: true
+  global_concurrency: 3
+  per_domain_concurrency: 1
+  default_delay_seconds: 5
+  retry_max_attempts: 3
+  backoff: exponential
+
+forbidden:
+  - bypass_login
+  - bypass_captcha
+  - bypass_paywall
+  - bypass_rate_limit
+  - collect_private_data_without_authorization
+
+sources:
+  - id: github-public
+    access_mode: public_api
+    respect_robots: true
+  - id: blogs-public
+    access_mode: public
+    respect_robots: true

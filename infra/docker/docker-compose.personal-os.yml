@@ -1,0 +1,105 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: personalos
+      POSTGRES_PASSWORD: personalos
+      POSTGRES_DB: personalos
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.15
+    environment:
+      MEILI_MASTER_KEY: change-me
+    ports:
+      - "7700:7700"
+    volumes:
+      - ./data/meili:/meili_data
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    ports:
+      - "6333:6333"
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+
+  openviking:
+    image: ghcr.io/volcengine/openviking:latest
+    ports:
+      - "8088:8080"
+    volumes:
+      - ./data/openviking:/data
+
+  quartz:
+    image: node:22
+    working_dir: /workspace
+    command: sh -c "npm install && npx quartz build --serve"
+    volumes:
+      - ../../knowledge-base:/workspace
+    ports:
+      - "8081:8080"
+
+  api:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install -r requirements.txt && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    volumes:
+      - ../../:/app
+    environment:
+      POSTGRES_URL: postgresql://personalos:personalos@postgres:5432/personalos
+      REDIS_URL: redis://redis:6379/0
+      MEILI_HOST: http://meilisearch:7700
+      OPENVIKING_URL: http://openviking:8080
+      QDRANT_URL: http://qdrant:6333
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+      - meilisearch
+      - openviking
+
+  worker-knowledge:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install -r requirements.txt && python -m workers.knowledge"
+    volumes:
+      - ../../:/app
+    depends_on:
+      - api
+
+  worker-learning:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install -r requirements.txt && python -m workers.learning"
+    volumes:
+      - ../../:/app
+    depends_on:
+      - api
+
+  worker-factory:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install -r requirements.txt && python -m workers.factory"
+    volumes:
+      - ../../:/app
+      - ../../sandboxes:/sandboxes
+    depends_on:
+      - api
+
+  worker-indexer:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install -r requirements.txt && python -m workers.indexer"
+    volumes:
+      - ../../:/app
+    depends_on:
+      - api
