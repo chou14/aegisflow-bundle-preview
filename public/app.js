@@ -21,7 +21,8 @@ const roleTone = {
   reviewer: 'periwinkle',
   risk: 'rose',
   memory: 'lilac',
-  evolver: 'sage'
+  evolver: 'sage',
+  dailyReadingCurator: 'mint'
 };
 
 const toneDot = {

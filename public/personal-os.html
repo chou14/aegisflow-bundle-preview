@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AegisFlow Personal OS</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="personal-os-page">
+  <header class="pos-header">
+    <div>
+      <div class="crumb">Personal OS Phase 1</div>
+      <h1>AegisFlow Personal OS</h1>
+      <p>定时采集 | URL 拆解 | Mermaid DAG | 飞书推送 | 学习进度 | 工程组件</p>
+    </div>
+    <div class="pos-actions">
+      <a class="ghost-btn" href="/">Forge 工作台</a>
+      <button id="run-scheduler-once" class="ghost-btn compact-btn" type="button">执行一次闭环</button>
+      <button id="run-daily-reading" class="teal-btn" type="button">运行每日阅读</button>
+    </div>
+  </header>
+
+  <nav class="pos-tabs" aria-label="Personal OS navigation">
+    <a href="/personal-os" data-route="/personal-os" class="active">总览</a>
+    <a href="/personal-os/daily-reading" data-route="/personal-os/daily-reading">每日阅读</a>
+    <a href="/personal-os/knowledge" data-route="/personal-os/knowledge">知识库</a>
+    <a href="/personal-os/learning" data-route="/personal-os/learning">学习进度</a>
+    <a href="/personal-os/components" data-route="/personal-os/components">工程组件</a>
+    <a href="/personal-os/feishu" data-route="/personal-os/feishu">飞书状态</a>
+  </nav>
+
+  <main class="pos-layout">
+    <!-- 状态栏 -->
+    <section class="pos-band" id="status-band">
+      <div class="overview-head">
+        <div>
+          <div class="minor-title">Phase 1 闭环</div>
+          <div class="overview-title">采集 → DAG 卡片 → 知识库 → 飞书摘要</div>
+        </div>
+        <div id="pos-run-status" class="overview-caption">加载中…</div>
+      </div>
+      <div id="pos-cards" class="overview-cards"></div>
+    </section>
+
+    <!-- URL 拆解入口 -->
+    <section class="pos-band" id="ingest-band">
+      <div class="dock-title-row">
+        <div class="dock-title">URL 一键拆解</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+        <input id="ingest-url-input" type="text" placeholder="粘贴链接（GitHub / 文章 / 文档）" style="flex:1;min-width:260px;" />
+        <select id="ingest-mode-select">
+          <option value="engineering-dag">Engineering DAG</option>
+          <option value="wiki">Wiki 页面</option>
+        </select>
+        <button id="ingest-url-btn" class="teal-btn compact-btn" type="button">拆解</button>
+      </div>
+      <div id="ingest-result" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+    </section>
+
+    <!-- 主面板网格 -->
+    <section class="pos-grid">
+      <!-- 每日阅读卡片 -->
+      <article class="pos-panel wide" id="daily-reading-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">最新 Daily Reading 卡片</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/daily-reading">查看全部</a>
+        </div>
+        <div id="daily-card-list" class="pos-card-list"></div>
+      </article>
+
+      <!-- 工程组件 -->
+      <article class="pos-panel" id="components-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">工程组件知识库</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/components">查看全部</a>
+        </div>
+        <div id="components-list" class="mini-stack"></div>
+      </article>
+
+      <!-- 飞书状态 -->
+      <article class="pos-panel">
+        <div class="dock-title">飞书状态</div>
+        <div id="feishu-status" class="mini-stack"></div>
+      </article>
+
+      <!-- 学习进度 -->
+      <article class="pos-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">学习进度</div>
+        </div>
+        <div id="learning-status" class="mini-stack"></div>
+      </article>
+
+      <!-- 调度器状态 -->
+      <article class="pos-panel">
+        <div class="dock-title">调度器</div>
+        <div id="scheduler-status" class="mini-stack"></div>
+      </article>
+
+      <!-- 知识库统计 -->
+      <article class="pos-panel">
+        <div class="dock-title">知识库</div>
+        <div id="knowledge-stats" class="mini-stack"></div>
+      </article>
+
+      <!-- 最近知识页 -->
+      <article class="pos-panel wide-2" id="recent-kb-panel" style="grid-column:span 2;">
+        <div class="dock-title-row">
+          <div class="dock-title">最近知识库页面</div>
+        </div>
+        <div id="recent-kb-list" class="pos-card-list"></div>
+      </article>
+    </section>
+  </main>
+
+  <script src="/personal-os.js"></script>
+</body>
+</html>

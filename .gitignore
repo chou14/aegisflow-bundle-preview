@@ -1,5 +1,9 @@
 .DS_Store
 
+# IDE / tool directories
+.codebuddy/
+.agents/
+
 # Never commit installed dependency directories or runtime output.
 node_modules/
 logs/

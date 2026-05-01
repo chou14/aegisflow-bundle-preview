@@ -1,0 +1,310 @@
+/* ---- Personal OS JS: Phase 1 完整看板 ---- */
+
+const posQs = (id) => document.getElementById(id);
+
+function posEscape(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function yesNo(value) {
+  return value ? 'yes' : 'no';
+}
+
+function routeName() {
+  const route = window.location.pathname;
+  if (route.endsWith('/daily-reading')) return 'daily-reading';
+  if (route.endsWith('/knowledge')) return 'knowledge';
+  if (route.endsWith('/learning')) return 'learning';
+  if (route.endsWith('/components')) return 'components';
+  if (route.endsWith('/feishu')) return 'feishu';
+  return 'overview';
+}
+
+async function fetchJson(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(text.slice(0, 300));
+  }
+  return response.json();
+}
+
+/* ---- 概览卡片 ---- */
+
+function renderOverview(data) {
+  const cards = [
+    { label: 'Daily Cards', value: data.counts?.cards ?? 0, accent: 'default' },
+    { label: 'Repo Cards', value: data.counts?.repoCards ?? 0, accent: 'default' },
+    { label: 'Feynman', value: data.counts?.feynman ?? 0, accent: 'default' },
+    { label: '工程组件', value: (data.engineeringComponents?.components || []).length, accent: 'cyan', subtext: `${data.engineeringComponents?.withMermaid || 0} 含 Mermaid DAG` },
+    { label: '学习目标', value: data.learning?.totalTargets ?? 0, accent: 'amber', subtext: `平均掌握度 ${Math.round((data.learning?.avgMastery || 0) * 100)}%` },
+    { label: '知识库', value: `${(data.knowledgeBase?.drafts || 0) + (data.knowledgeBase?.lessons || 0) + (data.knowledgeBase?.reports || 0)}`, accent: 'violet', subtext: `Draft ${data.knowledgeBase?.drafts || 0} · Lesson ${data.knowledgeBase?.lessons || 0} · Report ${data.knowledgeBase?.reports || 0}` }
+  ];
+  posQs('pos-cards').innerHTML = cards.map((card) => `
+    <div class="overview-card ${card.accent && card.accent !== 'default' ? 'accent-' + card.accent : ''}">
+      <div class="overview-card-label">${posEscape(card.label)}</div>
+      <div class="overview-card-value">${posEscape(card.value)}</div>
+      ${card.subtext ? `<div class="field-hint" style="margin-top:4px;">${posEscape(card.subtext)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+/* ---- 每日阅读卡片 ---- */
+
+function renderCards(cards) {
+  const route = routeName();
+  let filtered = cards;
+  if (route === 'daily-reading') {
+    filtered = cards;
+  } else if (route === 'knowledge') {
+    filtered = cards.filter((card) => card.pageType !== 'daily_reading_summary');
+  } else {
+    filtered = cards.slice(0, 6);
+  }
+  const container = posQs('daily-card-list');
+  if (!container) return;
+  container.innerHTML = filtered.length
+    ? filtered.map((card) => `
+      <article class="pos-reading-card">
+        <div class="minor-title">${posEscape(card.date || card.sourceType || 'daily-reading')}</div>
+        <h2>${posEscape(card.title)}</h2>
+        <p>${posEscape(card.excerpt || '暂无摘要')}</p>
+        ${card.mermaid ? `<pre class="pos-mermaid">${posEscape(card.mermaid)}</pre>` : ''}
+        <div class="field-hint">${posEscape(card.path)}</div>
+      </article>
+    `).join('')
+    : '<div class="field-hint">还没有 Daily Reading 卡片。点击“运行每日阅读”生成第一批。</div>';
+}
+
+/* ---- 飞书状态 ---- */
+
+function renderFeishu(feishu) {
+  posQs('feishu-status').innerHTML = [
+    ['出站启用', yesNo(feishu.outboundEnabled)],
+    ['Webhook', yesNo(feishu.outboundWebhookConfigured)],
+    ['入站启用', yesNo(feishu.inboundEnabled)],
+    ['Token', yesNo(feishu.verificationTokenConfigured)],
+    ['自动运行', yesNo(feishu.autoRun)],
+    ['入站路径', feishu.inboundPath]
+  ].map(([label, value]) => `<div class="mini-row"><span>${posEscape(label)}</span><strong>${posEscape(value)}</strong></div>`).join('');
+}
+
+/* ---- 学习进度 ---- */
+
+function renderLearning(learning) {
+  const targets = learning?.targets || [];
+  if (!targets.length) {
+    posQs('learning-status').innerHTML = '<div class="field-hint">暂无学习目标。通过 <code>POST /api/personal-os/learning/targets</code> 创建。</div>';
+    return;
+  }
+  posQs('learning-status').innerHTML = targets.map((t) => `
+    <div class="pos-reading-card" style="margin-bottom:8px;">
+      <div class="dock-title-row">
+        <strong>${posEscape(t.name)}</strong>
+        <span class="status-chip ${t.mastery >= 0.8 ? 'consensus' : t.mastery >= 0.5 ? 'running' : 'awaiting-human'}">${Math.round(t.mastery * 100)}%</span>
+      </div>
+      <div style="margin:6px 0;height:4px;border-radius:2px;background:rgba(33,51,56,0.08);">
+        <div style="height:100%;width:${Math.round(t.mastery * 100)}%;border-radius:2px;background:var(--green);transition:width 300ms ease;"></div>
+      </div>
+      <div class="field-hint">${posEscape(t.type)} · ${t.lessonCount} 课程${t.curriculumDag ? ' · 含 DAG' : ''}</div>
+    </div>
+  `).join('');
+}
+
+/* ---- 工程组件 ---- */
+
+function renderComponents(components) {
+  const list = components?.components || components || [];
+  if (!list.length) {
+    posQs('components-list').innerHTML = '<div class="field-hint">暂无工程组件种子。</div>';
+    return;
+  }
+  posQs('components-list').innerHTML = list.map((c) => `
+    <div class="mini-item">
+      <div class="dock-title-row">
+        <strong>${posEscape(c.title || c.name)}</strong>
+        ${c.mermaid ? '<span class="status-chip consensus">DAG</span>' : ''}
+      </div>
+      <div class="field-hint" style="margin-top:4px;">${posEscape(c.summary || '')}</div>
+    </div>
+  `).join('');
+}
+
+/* ---- 调度器状态 ---- */
+
+function renderScheduler(scheduler) {
+  if (!scheduler) {
+    posQs('scheduler-status').innerHTML = '<div class="field-hint">调度器状态不可用。</div>';
+    return;
+  }
+  const methods = scheduler.availableMethods || {};
+  const methodLabels = [];
+  if (methods.launchd) methodLabels.push('launchd (macOS)');
+  if (methods.cron) methodLabels.push('cron (Linux)');
+  if (methods.once) methodLabels.push('手动运行');
+  posQs('scheduler-status').innerHTML = [
+    `<div class="mini-row"><span>可用方式</span><strong>${posEscape(methodLabels.join(' · ') || '无')}</strong></div>`,
+    `<div class="mini-row"><span>最近执行</span><strong>${scheduler.lastRun ? posEscape(new Date(scheduler.lastRun.at).toLocaleString('zh-CN')) : '从未执行'}</strong></div>`,
+    `<div class="mini-row"><span>最近错误</span><strong>${scheduler.lastError ? posEscape(new Date(scheduler.lastError.at).toLocaleString('zh-CN')) : '无'}</strong></div>`
+  ].join('');
+}
+
+/* ---- 知识库统计 ---- */
+
+function renderKnowledgeStats(stats) {
+  if (!stats) {
+    posQs('knowledge-stats').innerHTML = '<div class="field-hint">知识库状态不可用。</div>';
+    return;
+  }
+  posQs('knowledge-stats').innerHTML = [
+    `<div class="mini-row"><span>草稿</span><strong>${stats.drafts || 0}</strong></div>`,
+    `<div class="mini-row"><span>课程</span><strong>${stats.lessons || 0}</strong></div>`,
+    `<div class="mini-row"><span>项目报告</span><strong>${stats.reports || 0}</strong></div>`
+  ].join('');
+}
+
+/* ---- 最近知识库页面 ---- */
+
+async function renderRecentKnowledge() {
+  try {
+    const data = await fetchJson('/api/personal-os/knowledge/recent?limit=8');
+    const pages = data.pages || [];
+    const container = posQs('recent-kb-list');
+    if (!container) return;
+    container.innerHTML = pages.length
+      ? pages.map((p) => `
+        <article class="pos-reading-card">
+          <h2>${posEscape(p.title)}</h2>
+          <div class="field-hint">${posEscape(p.path)} · ${posEscape(new Date(p.updatedAt).toLocaleString('zh-CN'))}</div>
+          ${p.mermaid ? `<pre class="pos-mermaid">${posEscape(p.mermaid)}</pre>` : ''}
+        </article>
+      `).join('')
+      : '<div class="field-hint">知识库暂无页面。</div>';
+  } catch (_) {
+    const container = posQs('recent-kb-list');
+    if (container) container.innerHTML = '<div class="field-hint">知识库页面加载失败。</div>';
+  }
+}
+
+/* ---- 主刷新 ---- */
+
+async function refreshDashboard() {
+  const route = routeName();
+  try {
+    const data = await fetchJson('/api/personal-os/dashboard');
+    renderOverview(data);
+    renderCards(data.latest || []);
+    renderFeishu(data.feishu || {});
+    renderLearning(data.learning || {});
+    renderComponents(data.engineeringComponents || {});
+    renderScheduler(data.scheduler || {});
+    renderKnowledgeStats(data.knowledgeBase || {});
+    await renderRecentKnowledge();
+    posQs('pos-run-status').textContent = `${route === 'overview' ? '总览' : route} · 最新刷新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+  } catch (error) {
+    posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
+  }
+  document.querySelectorAll('.pos-tabs a').forEach((link) => {
+    link.classList.toggle('active', link.dataset.route === window.location.pathname);
+  });
+}
+
+/* ---- 每日阅读按钮 ---- */
+
+async function runDailyReading() {
+  const button = posQs('run-daily-reading');
+  button.disabled = true;
+  posQs('pos-run-status').textContent = '正在运行每日阅读…';
+  try {
+    const result = await fetchJson('/api/personal-os/daily-reading/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dryRunFeishu: true })
+    });
+    posQs('pos-run-status').textContent = `完成：生成 ${result.cards} 张卡片`;
+    await refreshDashboard();
+  } catch (error) {
+    posQs('pos-run-status').textContent = `失败：${String(error.message || error).slice(0, 160)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ---- 闭环运行按钮 ---- */
+
+async function runSchedulerOnce() {
+  const button = posQs('run-scheduler-once');
+  button.disabled = true;
+  posQs('pos-run-status').textContent = '正在执行完整闭环…';
+  try {
+    await fetchJson('/api/personal-os/scheduler/run-once', { method: 'POST' });
+    posQs('pos-run-status').textContent = '闭环执行完成';
+    await refreshDashboard();
+  } catch (error) {
+    posQs('pos-run-status').textContent = `闭环失败：${String(error.message || error).slice(0, 160)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ---- URL 拆解 ---- */
+
+async function runIngestUrl() {
+  const input = posQs('ingest-url-input');
+  const modeSelect = posQs('ingest-mode-select');
+  const button = posQs('ingest-url-btn');
+  const resultDiv = posQs('ingest-result');
+  const url = input.value.trim();
+  if (!url) {
+    resultDiv.textContent = '请输入 URL';
+    return;
+  }
+  button.disabled = true;
+  resultDiv.textContent = '正在拆解…';
+  try {
+    const result = await fetchJson('/api/personal-os/ingest-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, mode: modeSelect.value })
+    });
+    resultDiv.textContent = `拆解完成 → ${result.outputPath || 'ok'}`;
+    input.value = '';
+    await refreshDashboard();
+  } catch (error) {
+    resultDiv.textContent = `拆解失败：${String(error.message || error).slice(0, 300)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ---- 事件绑定 ---- */
+
+posQs('run-daily-reading').addEventListener('click', runDailyReading);
+
+const schedulerBtn = posQs('run-scheduler-once');
+if (schedulerBtn) {
+  schedulerBtn.addEventListener('click', runSchedulerOnce);
+}
+
+const ingestBtn = posQs('ingest-url-btn');
+if (ingestBtn) {
+  ingestBtn.addEventListener('click', runIngestUrl);
+}
+
+const ingestInput = posQs('ingest-url-input');
+if (ingestInput) {
+  ingestInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') runIngestUrl();
+  });
+}
+
+/* ---- 初始化 ---- */
+
+refreshDashboard().catch((error) => {
+  posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
+});

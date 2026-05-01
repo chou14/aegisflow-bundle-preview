@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+/**
+ * run-once.js — 执行一次完整的 Personal OS 闭环。
+ * 采集来源 → 生成卡片 → 同步知识库 → 记录日志。
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '../..');
+const LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'scheduler');
+const ERROR_DIR = path.join(ROOT, 'runtime', 'errors');
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function todayKey() {
+  return nowIso().slice(0, 10);
+}
+
+function ensureDir(dirPath) {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function logLine(level, message) {
+  const stamp = nowIso();
+  const line = `[${stamp}] [${level}] ${message}`;
+  console.log(line);
+  return line;
+}
+
+function appendLog(logFile, lines) {
+  ensureDir(path.dirname(logFile));
+  fs.appendFileSync(logFile, lines.join('\n') + '\n');
+}
+
+function runScript(scriptPath, args = [], timeout = 120000) {
+  const absPath = path.resolve(ROOT, scriptPath);
+  const result = spawnSync(process.execPath, [absPath, ...args], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout,
+    env: { ...process.env }
+  });
+  return {
+    ok: result.status === 0,
+    status: result.status,
+    stdout: (result.stdout || '').trim(),
+    stderr: (result.stderr || '').trim()
+  };
+}
+
+function runDailyReadingPhase(dateKey) {
+  logLine('INFO', `[daily-reading] 开始: ${dateKey}`);
+  const result = runScript('scripts/daily-reading/run-daily-reading.js', [
+    '--date', dateKey,
+    '--dry-run-feishu'
+  ]);
+  if (!result.ok) {
+    logLine('ERROR', `[daily-reading] 失败: ${result.stderr.slice(0, 400)}`);
+  } else {
+    const parsed = safeJsonParse(result.stdout, null);
+    if (parsed) {
+      logLine('INFO', `[daily-reading] 完成: ${parsed.cards} 卡片, ${parsed.collected} 采集`);
+    }
+  }
+  return result;
+}
+
+function syncKnowledgeBase() {
+  logLine('INFO', '[knowledge] 开始重建索引');
+  const result = runScript('scripts/personal-os-smoke.js');
+  if (result.ok) {
+    logLine('INFO', '[knowledge] 索引重建完成');
+  } else {
+    logLine('WARN', `[knowledge] 索引重建警告: ${result.stderr.slice(0, 200)}`);
+  }
+  return result;
+}
+
+function safeJsonParse(raw, fallback) {
+  try { return JSON.parse(raw); } catch (_) { return fallback; }
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const dateKey = args.includes('--date') ? args[args.indexOf('--date') + 1] : todayKey();
+
+  ensureDir(LOG_DIR);
+  ensureDir(ERROR_DIR);
+
+  logLine('INFO', `===== Personal OS run-once ${dateKey} =====`);
+  logLine('INFO', `ROOT: ${ROOT}`);
+
+  const logFile = path.join(LOG_DIR, `${dateKey}.log`);
+  const errorFile = path.join(ERROR_DIR, `${dateKey}.jsonl`);
+  const logLines = [];
+  const errors = [];
+
+  function record(level, message) {
+    const line = logLine(level, message);
+    logLines.push(line);
+  }
+
+  function recordError(context, error) {
+    errors.push({
+      timestamp: nowIso(),
+      context,
+      error: String(error.message || error).slice(0, 2000)
+    });
+  }
+
+  try {
+    // 1. 每日阅读采集与卡片生成
+    const readingResult = runDailyReadingPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] 每日阅读异常: ${error.message}`);
+    recordError('daily-reading', error);
+  }
+
+  try {
+    // 2. 知识库索引同步
+    syncKnowledgeBase();
+  } catch (error) {
+    record('ERROR', `[run-once] 知识库同步异常: ${error.message}`);
+    recordError('knowledge-sync', error);
+  }
+
+  try {
+    // 3. 写入调度日志
+    appendLog(logFile, logLines);
+  } catch (error) {
+    record('ERROR', `[run-once] 日志写入失败: ${error.message}`);
+  }
+
+  // 4. 写入错误日志
+  if (errors.length) {
+    fs.writeFileSync(errorFile, errors.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    record('WARN', `写入 ${errors.length} 条错误到 ${errorFile}`);
+  }
+
+  record('INFO', `===== run-once 完成 ${dateKey} =====`);
+
+  const summary = {
+    ok: errors.length === 0,
+    date: dateKey,
+    logFile: path.relative(ROOT, logFile),
+    errors: errors.length
+  };
+
+  console.log(JSON.stringify(summary, null, 2));
+  process.exit(errors.length ? 1 : 0);
+}
+
+main();

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
+const { spawnSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { registerPersonalOsRoutes } = require('./packages/personal-os-runtime');
 
@@ -20,6 +21,7 @@ const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const CONFIG_DIR = path.join(ROOT, 'config');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'providers.local.json');
 const CONFIG_EXAMPLE_PATH = path.join(CONFIG_DIR, 'providers.example.json');
+const DAILY_READING_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
 
 const runtime = {
@@ -348,6 +350,18 @@ function defaultConfig() {
         enabled: true,
         mission: '用 GenericAgent 风格思路提出技能沉淀、自进化与工具扩展路径。',
         instructions: '你是 evolver。要把新经验沉淀为 SOP、skill 和自动化脚手架。',
+        ...defaultAgentModelSettings()
+      },
+      dailyReadingCurator: {
+        label: 'Daily Reading Curator',
+        enabled: true,
+        mission: '制定每日阅读安排，收集来源并去重，生成 DAG 知识卡、费曼复述提示，并推送飞书摘要。',
+        instructions: [
+          '你是 daily-reading-curator。',
+          '每天围绕 OpenAI、Claude、GitHub、手工 inbox 和用户关注主题做阅读策展。',
+          '输出必须包含：今日阅读重点、为什么值得读、工程组件视角、Mermaid DAG、费曼复述提示、写入知识库路径。',
+          '自动化结果默认只进 draft / inbox，不直接发布公网。'
+        ].join('\n'),
         ...defaultAgentModelSettings()
       }
     },
@@ -2284,6 +2298,109 @@ function scheduleRunToClose(sessionId) {
   });
 }
 
+function readDailyReadingCards(limit = 20) {
+  const roots = [DAILY_READING_DIR, path.join(DAILY_READING_DIR, 'repo-cards'), path.join(DAILY_READING_DIR, 'feynman')];
+  const files = [];
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const name of fs.readdirSync(root)) {
+      if (!name.endsWith('.md') || name === 'README.md') continue;
+      const absolutePath = path.join(root, name);
+      const stat = fs.statSync(absolutePath);
+      files.push({ absolutePath, stat });
+    }
+  }
+  return files
+    .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
+    .slice(0, limit)
+    .map(({ absolutePath, stat }) => {
+      const raw = fs.readFileSync(absolutePath, 'utf8');
+      const frontmatter = parseSimpleFrontmatter(raw);
+      const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+      const mermaid = body.match(/```mermaid\n([\s\S]*?)```/)?.[1]?.trim() || '';
+      const title = frontmatter.title || body.match(/^#\s+(.+)$/m)?.[1] || path.basename(absolutePath, '.md');
+      return {
+        title,
+        pageType: frontmatter.page_type || 'daily_reading',
+        date: frontmatter.date || '',
+        sourceName: frontmatter.source_name || '',
+        sourceType: frontmatter.source_type || '',
+        sourceUrl: frontmatter.source_url || '',
+        path: path.relative(ROOT, absolutePath).replace(/\\/g, '/'),
+        updatedAt: stat.mtime.toISOString(),
+        excerpt: body.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').slice(0, 420),
+        mermaid
+      };
+    });
+}
+
+function parseSimpleFrontmatter(raw) {
+  const match = String(raw || '').match(/^---\n([\s\S]*?)\n---\n?/);
+  if (!match) return {};
+  const out = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const pair = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!pair) continue;
+    out[pair[1]] = pair[2].trim().replace(/^"|"$/g, '').replace(/\\"/g, '"');
+  }
+  return out;
+}
+
+function dailyReadingStatus() {
+  const cards = readDailyReadingCards(50);
+  const summaries = cards.filter((card) => card.pageType === 'daily_reading_summary');
+  const repoCards = cards.filter((card) => card.path.includes('/repo-cards/'));
+  const feynman = cards.filter((card) => card.path.includes('/feynman/'));
+  const config = loadConfig();
+  return {
+    ok: true,
+    roots: {
+      dailyReading: path.relative(ROOT, DAILY_READING_DIR).replace(/\\/g, '/'),
+      repoCards: path.relative(ROOT, path.join(DAILY_READING_DIR, 'repo-cards')).replace(/\\/g, '/'),
+      feynman: path.relative(ROOT, path.join(DAILY_READING_DIR, 'feynman')).replace(/\\/g, '/')
+    },
+    counts: {
+      cards: cards.length,
+      summaries: summaries.length,
+      repoCards: repoCards.length,
+      feynman: feynman.length
+    },
+    latest: cards.slice(0, 12),
+    feishu: {
+      outboundEnabled: !!config.feishu?.enabled,
+      outboundWebhookConfigured: !!config.feishu?.webhookUrl,
+      inboundEnabled: !!config.feishu?.inboundEnabled,
+      inboundPath: '/api/feishu/events',
+      verificationTokenConfigured: !!config.feishu?.verificationToken,
+      autoRun: config.feishu?.autoRun !== false
+    }
+  };
+}
+
+function runDailyReadingFromServer({ dryRunFeishu = true } = {}) {
+  const args = ['scripts/daily-reading/run-daily-reading.js'];
+  if (dryRunFeishu) args.push('--dry-run-feishu');
+  const result = spawnSync(process.execPath, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 120000
+  });
+  if (result.status !== 0) {
+    throw new Error((result.stderr || result.stdout || 'daily reading failed').slice(0, 4000));
+  }
+  const parsed = safeJsonParse(result.stdout, null);
+  if (!parsed) {
+    throw new Error(`daily reading returned non-json output: ${result.stdout.slice(0, 1000)}`);
+  }
+  emit('daily-reading.completed', {
+    date: parsed.date,
+    cards: parsed.cards,
+    collected: parsed.collected,
+    summaryPath: parsed.summaryPath
+  });
+  return parsed;
+}
+
 function sanitizeConfig(input) {
   const fallback = defaultConfig();
   const next = typeof input === 'object' && input ? input : fallback;
@@ -2347,6 +2464,306 @@ app.get('/api/state', (_req, res) => {
     bundleMode: BUNDLE_MODE,
     integrations: integrationStatus()
   });
+});
+
+app.get('/api/personal-os/daily-reading', (req, res) => {
+  res.json({
+    ...dailyReadingStatus(),
+    cards: readDailyReadingCards(Number(req.query.limit || 20))
+  });
+});
+
+app.post('/api/personal-os/daily-reading/run', (req, res) => {
+  try {
+    const result = runDailyReadingFromServer({ dryRunFeishu: req.body?.dryRunFeishu !== false });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/feishu/status', (_req, res) => {
+  const config = loadConfig();
+  res.json({
+    ok: true,
+    outboundEnabled: !!config.feishu?.enabled,
+    outboundWebhookConfigured: !!config.feishu?.webhookUrl,
+    inboundEnabled: !!config.feishu?.inboundEnabled,
+    inboundPath: '/api/feishu/events',
+    verificationTokenConfigured: !!config.feishu?.verificationToken,
+    autoRun: config.feishu?.autoRun !== false
+  });
+});
+
+/* ---- Personal OS Phase 1: 工程组件 ---- */
+
+function listEngineeringComponents() {
+  const dir = path.join(ROOT, 'knowledge', 'engineering-components');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !entry.name.startsWith('_'))
+    .map((entry) => {
+      const compDir = path.join(dir, entry.name);
+      const readmePath = path.join(compDir, 'README.md');
+      const hasReadme = fs.existsSync(readmePath);
+      let title = entry.name;
+      let summary = '';
+      let mermaid = '';
+      if (hasReadme) {
+        const raw = fs.readFileSync(readmePath, 'utf8');
+        const h1Match = raw.match(/^#\s+(.+)$/m);
+        if (h1Match) title = h1Match[1].trim();
+        const body = raw.replace(/^#\s+.+\n?/, '').trim();
+        summary = body.replace(/##\s+.*/g, '').replace(/\s+/g, ' ').slice(0, 200);
+        mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+      }
+      const stat = fs.statSync(compDir);
+      return {
+        name: entry.name,
+        title,
+        summary,
+        hasReadme,
+        mermaid,
+        path: path.relative(ROOT, compDir).replace(/\\/g, '/'),
+        updatedAt: stat.mtime.toISOString()
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function readEngineeringComponent(componentName) {
+  const dir = path.join(ROOT, 'knowledge', 'engineering-components');
+  const safeName = String(componentName || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const compDir = path.join(dir, safeName);
+  if (!fs.existsSync(compDir)) return null;
+  const readmePath = path.join(compDir, 'README.md');
+  if (!fs.existsSync(readmePath)) return null;
+  const raw = fs.readFileSync(readmePath, 'utf8');
+  const h1Match = raw.match(/^#\s+(.+)$/m);
+  const mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+  const sections = {};
+  const sectionMatches = raw.matchAll(/^##\s+(.+)$/gm);
+  for (const m of sectionMatches) {
+    const start = m.index + m[0].length;
+    sections[m[1].trim()] = true;
+  }
+  return {
+    name: safeName,
+    title: h1Match ? h1Match[1].trim() : safeName,
+    content: raw,
+    mermaid,
+    sections: Object.keys(sections),
+    path: path.relative(ROOT, compDir).replace(/\\/g, '/')
+  };
+}
+
+app.get('/api/personal-os/engineering-components', (_req, res) => {
+  res.json({ ok: true, components: listEngineeringComponents() });
+});
+
+app.get('/api/personal-os/engineering-components/:name', (req, res) => {
+  const component = readEngineeringComponent(req.params.name);
+  if (!component) {
+    res.status(404).json({ error: 'component not found' });
+    return;
+  }
+  res.json({ ok: true, component });
+});
+
+/* ---- Personal OS Phase 1: URL 一键拆解 ---- */
+
+app.post('/api/personal-os/ingest-url', (req, res) => {
+  const url = String(req.body?.url || '').trim();
+  if (!url) {
+    res.status(400).json({ error: 'url is required' });
+    return;
+  }
+  const mode = String(req.body?.mode || 'engineering-dag');
+  try {
+    const result = spawnSync(process.execPath, [
+      'scripts/ingest/run-ingest.js',
+      '--url', url,
+      '--mode', mode
+    ], { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
+    if (result.status !== 0) {
+      throw new Error((result.stderr || result.stdout || 'ingest failed').slice(0, 4000));
+    }
+    const parsed = safeJsonParse(result.stdout, {});
+    emit('personal-os.ingest.completed', { url, mode, outputPath: parsed.outputPath });
+    res.json({ ok: true, ...parsed });
+  } catch (error) {
+    emit('personal-os.ingest.error', { url, error: String(error.message || error) });
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Personal OS Phase 1: 学习目标 ---- */
+
+function listLearningTargets() {
+  const dir = path.join(ROOT, 'data', 'personal-os', 'learning');
+  if (!fs.existsSync(dir)) return [];
+  const targets = [];
+  for (const name of fs.readdirSync(dir)) {
+    const targetPath = path.join(dir, name);
+    if (fs.statSync(targetPath).isDirectory()) {
+      const metaPath = path.join(targetPath, 'target.json');
+      if (fs.existsSync(metaPath)) {
+        const meta = safeJsonParse(fs.readFileSync(metaPath, 'utf8'), {});
+        const lessonsDir = path.join(targetPath, 'lessons');
+        const lessonCount = fs.existsSync(lessonsDir)
+          ? fs.readdirSync(lessonsDir).filter((f) => f.endsWith('.json')).length
+          : 0;
+        targets.push({
+          id: name,
+          name: meta.name || name,
+          type: meta.type || 'domain',
+          mastery: typeof meta.mastery === 'number' ? meta.mastery : 0,
+          curriculumDag: meta.curriculumDag || '',
+          lessonCount,
+          updatedAt: fs.statSync(targetPath).mtime.toISOString()
+        });
+      }
+    }
+  }
+  return targets.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+}
+
+app.get('/api/personal-os/learning/summary', (_req, res) => {
+  res.json({ ok: true, targets: listLearningTargets() });
+});
+
+/* ---- Personal OS Phase 1: 调度器状态 ---- */
+
+function schedulerStatus() {
+  const logDir = path.join(ROOT, 'runtime', 'logs', 'scheduler');
+  const errorDir = path.join(ROOT, 'runtime', 'errors');
+  let lastRun = null;
+  let lastError = null;
+  if (fs.existsSync(logDir)) {
+    const logs = fs.readdirSync(logDir).filter((f) => f.endsWith('.log') || f.endsWith('.json'));
+    if (logs.length) {
+      const latestLog = logs.sort().reverse()[0];
+      const logPath = path.join(logDir, latestLog);
+      const stat = fs.statSync(logPath);
+      lastRun = { file: latestLog, at: stat.mtime.toISOString(), size: stat.size };
+    }
+  }
+  if (fs.existsSync(errorDir)) {
+    const errLogs = fs.readdirSync(errorDir).filter((f) => f.endsWith('.log') || f.endsWith('.json'));
+    if (errLogs.length) {
+      const latestErr = errLogs.sort().reverse()[0];
+      const errPath = path.join(errorDir, latestErr);
+      lastError = { file: latestErr, at: fs.statSync(errPath).mtime.toISOString() };
+    }
+  }
+  const hasLaunchd = process.platform === 'darwin' && fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'install-launchd-macos.sh'));
+  const hasCron = fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'install-cron.sh'));
+  const hasOnceScript = fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'run-once.js'));
+  return {
+    ok: true,
+    availableMethods: {
+      launchd: hasLaunchd && process.platform === 'darwin',
+      cron: hasCron,
+      once: hasOnceScript
+    },
+    lastRun,
+    lastError,
+    logDir: path.relative(ROOT, logDir).replace(/\\/g, '/'),
+    errorDir: path.relative(ROOT, errorDir).replace(/\\/g, '/')
+  };
+}
+
+app.get('/api/personal-os/scheduler/status', (_req, res) => {
+  res.json(schedulerStatus());
+});
+
+app.post('/api/personal-os/scheduler/run-once', (_req, res) => {
+  try {
+    const result = spawnSync(process.execPath, [
+      'scripts/scheduler/run-once.js'
+    ], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+    if (result.status !== 0) {
+      throw new Error((result.stderr || result.stdout || 'scheduler run failed').slice(0, 4000));
+    }
+    res.json({ ok: true, output: result.stdout.slice(0, 4000) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Personal OS Phase 1: 增强看板 ---- */
+
+app.get('/api/personal-os/dashboard', (_req, res) => {
+  const readingStatus = dailyReadingStatus();
+  const components = listEngineeringComponents();
+  const learningTargets = listLearningTargets();
+  const scheduler = schedulerStatus();
+  const knowledgeStats = (() => {
+    const kbDir = path.join(ROOT, 'knowledge-base', 'content');
+    const draftsDir = path.join(kbDir, 'drafts');
+    const lessonsDir = path.join(kbDir, 'lessons');
+    const reportsDir = path.join(kbDir, 'project-reports');
+    const drafts = fs.existsSync(draftsDir) ? fs.readdirSync(draftsDir).filter((f) => f.endsWith('.md')).length : 0;
+    const lessons = fs.existsSync(lessonsDir) ? fs.readdirSync(lessonsDir).filter((f) => f.endsWith('.md') || f.endsWith('.json')).length : 0;
+    const reports = fs.existsSync(reportsDir) ? fs.readdirSync(reportsDir).filter((f) => f.endsWith('.md')).length : 0;
+    return { drafts, lessons, reports };
+  })();
+  res.json({
+    ok: true,
+    ...readingStatus,
+    engineeringComponents: {
+      total: components.length,
+      withReadme: components.filter((c) => c.hasReadme).length,
+      withMermaid: components.filter((c) => c.mermaid).length,
+      components
+    },
+    learning: {
+      totalTargets: learningTargets.length,
+      avgMastery: learningTargets.length
+        ? Math.round(learningTargets.reduce((sum, t) => sum + t.mastery, 0) / learningTargets.length * 100) / 100
+        : 0,
+      targets: learningTargets
+    },
+    knowledgeBase: knowledgeStats,
+    scheduler
+  });
+});
+
+/* ---- Personal OS Phase 1: 知识库最近文章 ---- */
+
+app.get('/api/personal-os/knowledge/recent', (req, res) => {
+  const limit = Math.min(Number(req.query.limit || 20), 100);
+  const kbDir = path.join(ROOT, 'knowledge-base', 'content');
+  if (!fs.existsSync(kbDir)) {
+    res.json({ ok: true, pages: [] });
+    return;
+  }
+  const pages = [];
+  function scan(dir, depth = 0) {
+    if (depth > 4) return;
+    if (!fs.existsSync(dir)) return;
+    for (const name of fs.readdirSync(dir)) {
+      const p = path.join(dir, name);
+      if (fs.statSync(p).isDirectory()) {
+        scan(p, depth + 1);
+      } else if (name.endsWith('.md') && name !== 'README.md') {
+        const stat = fs.statSync(p);
+        const raw = fs.readFileSync(p, 'utf8');
+        const title = (raw.match(/^#\s+(.+)$/m) || [])[1]?.trim() || path.basename(p, '.md');
+        const mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+        pages.push({
+          title,
+          path: path.relative(ROOT, p).replace(/\\/g, '/'),
+          updatedAt: stat.mtime.toISOString(),
+          size: stat.size,
+          mermaid
+        });
+      }
+    }
+  }
+  scan(kbDir);
+  pages.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  res.json({ ok: true, pages: pages.slice(0, limit) });
 });
 
 app.get('/api/sessions/:id', (req, res) => {
@@ -2693,6 +3110,17 @@ app.post('/api/config', (req, res) => {
 
 app.get('/api/integrations', (_req, res) => {
   res.json(integrationStatus());
+});
+
+app.get([
+  '/personal-os',
+  '/personal-os/daily-reading',
+  '/personal-os/knowledge',
+  '/personal-os/learning',
+  '/personal-os/factory',
+  '/personal-os/feishu'
+], (_req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'personal-os.html'));
 });
 
 server.listen(PORT, () => {
