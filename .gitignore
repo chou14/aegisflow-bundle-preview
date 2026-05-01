@@ -8,6 +8,11 @@ knowledge/
 exports/
 *.log
 
+# Personal OS runtime outputs that are regenerated from canonical state.
+sandboxes/workspaces/*
+!sandboxes/workspaces/.gitkeep
+services/quartz/dist/
+
 # Local secrets and endpoint configuration.
 config/providers.local.json
 .env

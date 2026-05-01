@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const { WebSocketServer } = require('ws');
+const { registerPersonalOsRoutes } = require('./packages/personal-os-runtime');
 
 const app = express();
 const server = http.createServer(app);
@@ -34,6 +35,7 @@ fs.mkdirSync(CONFIG_DIR, { recursive: true });
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
+registerPersonalOsRoutes(app, { root: ROOT });
 const upload = multer({
   storage: multer.memoryStorage(),
   preservePath: true,

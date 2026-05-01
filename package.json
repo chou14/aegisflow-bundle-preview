@@ -10,7 +10,10 @@
     "dev": "AEGISFLOW_BUNDLE_MODE=1 node server.js",
     "validate:personal-os": "node scripts/validate-personal-os.js",
     "validate:contracts": "node scripts/validate-personal-os.js --contracts",
-    "validate:policies": "node scripts/validate-personal-os.js --policies"
+    "validate:policies": "node scripts/validate-personal-os.js --policies",
+    "personal-os:smoke": "node scripts/personal-os-smoke.js",
+    "personal-os:backup": "node scripts/personal-os-backup.js",
+    "personal-os:restore": "node scripts/personal-os-restore.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",

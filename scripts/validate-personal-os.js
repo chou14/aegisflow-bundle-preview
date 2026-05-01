@@ -60,6 +60,7 @@ function validateContracts() {
     'examples/personal-os/contracts/taskspec.example.json'
   );
   requireFile('contracts/schemas/raw_source.schema.json');
+  requireFile('contracts/schemas/wiki_page.schema.json');
   requireFile('contracts/schemas/daily_lesson.schema.json');
 }
 
@@ -113,6 +114,16 @@ function validateWikiExample() {
     if (!(key in frontmatter)) {
       throw new Error(`${wikiPath} frontmatter missing ${key}`);
     }
+  }
+  const ajv = createAjv();
+  const validate = ajv.compile(readJson('contracts/schemas/wiki_page.schema.json'));
+  const page = {
+    ...frontmatter,
+    body: raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim()
+  };
+  if (!validate(page)) {
+    const details = ajv.errorsText(validate.errors, { separator: '\n' });
+    throw new Error(`${wikiPath} failed contracts/schemas/wiki_page.schema.json\n${details}`);
   }
   console.log(`ok wiki ${wikiPath}`);
 }

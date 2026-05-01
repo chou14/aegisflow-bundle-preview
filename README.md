@@ -16,7 +16,11 @@ Validation:
 
 ```bash
 npm run validate:personal-os
+npm run personal-os:smoke
 ```
+
+The full-stage MVP runtime is exposed under `/api/personal-os/*`; see
+`docs/personal-os/15-全阶段MVP实施说明.md` for endpoints and acceptance flow.
 
 ## Public Preview Notice
 
