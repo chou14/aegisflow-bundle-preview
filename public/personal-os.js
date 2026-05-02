@@ -20,6 +20,9 @@ function routeName() {
   if (route.endsWith('/daily-reading')) return 'daily-reading';
   if (route.endsWith('/knowledge')) return 'knowledge';
   if (route.endsWith('/learning')) return 'learning';
+  if (route.includes('/product-loop')) return 'product-loop';
+  if (route.includes('/learning-roadmap')) return 'learning-roadmap';
+  if (route.includes('/team')) return 'teamops';
   if (route.endsWith('/components')) return 'components';
   if (route.endsWith('/feishu')) return 'feishu';
   return 'overview';
@@ -116,6 +119,48 @@ function renderLearning(learning) {
   `).join('');
 }
 
+function renderProductLoop(productLoop) {
+  const container = posQs('product-loop-status');
+  if (!container) return;
+  const state = productLoop?.state || {};
+  const metrics = state.metrics || {};
+  const recs = productLoop?.recommendations || [];
+  container.innerHTML = [
+    `<div class="mini-row"><span>日期</span><strong>${posEscape(productLoop?.date || 'n/a')}</strong></div>`,
+    `<div class="mini-row"><span>完成率</span><strong>${Math.round((metrics.completionRate || 0) * 100)}%</strong></div>`,
+    `<div class="mini-row"><span>阻塞</span><strong>${metrics.blockerCount || 0}</strong></div>`,
+    `<div class="mini-row"><span>建议</span><strong>${recs.length}</strong></div>`,
+    ...recs.slice(0, 3).map((rec) => `<div class="mini-item"><strong>${posEscape(rec.title)}</strong><div class="field-hint">${posEscape(rec.action)}</div></div>`)
+  ].join('');
+}
+
+function renderLearningRoadmap(roadmap) {
+  const container = posQs('learning-roadmap-status');
+  if (!container) return;
+  container.innerHTML = [
+    `<div class="mini-row"><span>个人主题</span><strong>${roadmap?.personalTopics || 0}</strong></div>`,
+    `<div class="mini-row"><span>团队主题</span><strong>${roadmap?.teamTopics || 0}</strong></div>`,
+    `<div class="mini-row"><span>Skills</span><strong>${(roadmap?.skills || []).length}</strong></div>`,
+    `<div class="mini-row"><span>Tutor Agents</span><strong>${(roadmap?.agents || []).length}</strong></div>`
+  ].join('');
+}
+
+function renderTeamOps(teamOps) {
+  const container = posQs('teamops-status');
+  if (!container) return;
+  const counts = teamOps?.counts || {};
+  const tasks = teamOps?.tasks || [];
+  const risks = teamOps?.risks || [];
+  container.innerHTML = [
+    `<div class="mini-row"><span>活跃任务</span><strong>${counts.activeTasks || 0}</strong></div>`,
+    `<div class="mini-row"><span>阻塞任务</span><strong>${counts.blockedTasks || 0}</strong></div>`,
+    `<div class="mini-row"><span>站会</span><strong>${counts.standups || 0}</strong></div>`,
+    `<div class="mini-row"><span>风险信号</span><strong>${counts.risks || 0}</strong></div>`,
+    ...tasks.slice(0, 4).map((task) => `<div class="mini-item"><strong>${posEscape(task.title)}</strong><div class="field-hint">${posEscape(task.owner)} · ${posEscape(task.priority)} · ${posEscape(task.status)}</div></div>`),
+    ...risks.slice(0, 2).map((risk) => `<div class="mini-item"><strong>${posEscape(risk.signal)}</strong><div class="field-hint">${posEscape(risk.recommendation)}</div></div>`)
+  ].join('');
+}
+
 /* ---- 工程组件 ---- */
 
 function renderComponents(components) {
@@ -201,6 +246,9 @@ async function refreshDashboard() {
     renderCards(data.latest || []);
     renderFeishu(data.feishu || {});
     renderLearning(data.learning || {});
+    renderProductLoop(data.productLoop || {});
+    renderLearningRoadmap(data.learningRoadmap || {});
+    renderTeamOps(data.teamOps || {});
     renderComponents(data.engineeringComponents || {});
     renderScheduler(data.scheduler || {});
     renderKnowledgeStats(data.knowledgeBase || {});
@@ -210,7 +258,8 @@ async function refreshDashboard() {
     posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
   }
   document.querySelectorAll('.pos-tabs a').forEach((link) => {
-    link.classList.toggle('active', link.dataset.route === window.location.pathname);
+    const current = window.location.pathname;
+    link.classList.toggle('active', link.dataset.route === current || (link.dataset.route !== '/personal-os' && current.startsWith(link.dataset.route)));
   });
 }
 

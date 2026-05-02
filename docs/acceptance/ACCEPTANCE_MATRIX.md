@@ -92,3 +92,42 @@ This matrix separates deterministic MVP checks from planned external service che
 | I2 | agent 不能直接 publish | 同上 | `auto_publish=false` 且 publish 需审批 |
 | I3 | agent 不能直接 push main | 同上 | policy deny 包含 `push_to_main` |
 | I4 | sandbox 默认网络受限 | 同上 | `default_network: restricted` |
+
+## J. Product Loop Engine
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| J1 | 手动状态输入 | `bash scripts/acceptance/verify_product_loop.sh` | 写入 `knowledge/product-loop/daily-state/*.json` |
+| J2 | 生成今日建议 | 同上 | 建议包含 evidence 且 `publish:false` |
+| J3 | 飞书 dry-run | 同上 | `runtime/feishu-dryrun/*product-recommendations.json` 存在 |
+| J4 | 用户反馈与周报 | 同上 | feedback 写入，周报包含 executionRate/effectiveRate |
+| J5 | API 与页面 | 同上 | `/api/product-loop/today` 和 `/personal-os/product-loop` 可访问 |
+
+## K. Learning Roadmap
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| K1 | 个人路线图 | `bash scripts/acceptance/verify_learning_roadmap.sh` | `knowledge/learning-system/personal/roadmap.md` 存在 |
+| K2 | 团队培训路线图 | 同上 | `knowledge/learning-system/team/roadmap.md` 存在 |
+| K3 | Mermaid 进度 | 同上 | progress markdown 包含 Mermaid |
+| K4 | Skill 与 Tutor Agent | 同上 | `SKILL.md` 与 `AGENT.md` 存在 |
+| K5 | 飞书培训卡 dry-run | 同上 | `runtime/feishu-dryrun/*learning-training-card.json` 存在 |
+
+## L. TeamOps Engine
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| L1 | Team 页面与 API | `bash scripts/acceptance/verify_teamops_dashboard.sh` | `/api/teamops/dashboard` 与 `/personal-os/team` 可访问 |
+| L2 | 任务、站会、Review | 同上 | `teamops/tasks`、`standups`、`reviews` 都有记录 |
+| L3 | 风险检测 | 同上 | risk report 只输出事实信号，不含人格评价 |
+| L4 | 技术分享候选与 Retro | 同上 | `knowledge/team-learning/shares` 与 retrospectives 写入 |
+| L5 | 飞书命令 | `bash scripts/acceptance/verify_teamops_feishu_commands.sh` | `/team`、`/me`、`/learn` 可解析并进入命令路由 |
+
+## M. Device Adapter 与隐私边界
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| M1 | Adapter 注册表 | `bash scripts/acceptance/verify_device_adapters.sh` | manual-log、local wearable、Health Connect、HealthKit、Oura、Garmin、Fitbit、HarmonyOS、Android XR 全部注册 |
+| M2 | 手动日志归一化 | 同上 | manual-log 写入 raw event 并生成 normalized event |
+| M3 | 不生成合成数据 | 同上 | adapter metadata `emitsSyntheticData=false` |
+| M4 | 隐私边界 | `bash scripts/acceptance/verify_privacy_boundary.sh` | generated artifacts 默认 `publish:false`，无真实 API key，健康/团队风险用语不过界 |

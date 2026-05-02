@@ -1,0 +1,27 @@
+{
+  "msg_type": "interactive",
+  "card": {
+    "config": {
+      "wide_screen_mode": true
+    },
+    "header": {
+      "title": {
+        "tag": "plain_text",
+        "content": "TeamOps Risks 2026-05-02"
+      },
+      "template": "red"
+    },
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "当前没有事实风险信号。"
+      }
+    ]
+  },
+  "meta": {
+    "kind": "team_risk_card",
+    "dryRun": true,
+    "publish": false,
+    "template": "red"
+  }
+}

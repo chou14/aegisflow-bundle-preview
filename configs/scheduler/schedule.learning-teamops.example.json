@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {
+      "id": "personal_product_loop_morning",
+      "time": "09:00",
+      "command": "node scripts/product-loop/run-daily.js --dry-run"
+    },
+    {
+      "id": "learning_roadmap_daily",
+      "time": "09:10",
+      "command": "node scripts/learning-roadmap/generate-daily-learning.js"
+    },
+    {
+      "id": "team_standup",
+      "time": "09:30",
+      "command": "node scripts/teamops/run-daily-teamops.js"
+    },
+    {
+      "id": "weekly_product_strategy",
+      "time": "Friday 21:30",
+      "command": "node scripts/product-loop/update-strategy.js"
+    }
+  ]
+}

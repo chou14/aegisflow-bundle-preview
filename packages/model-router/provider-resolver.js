@@ -126,6 +126,16 @@ function resolveForDecomposition(profileName = 'repo-analyzer') {
     };
   }
 
+  if (process.env.AEGISFLOW_FORCE_FALLBACK === '1') {
+    return {
+      provider: { ...provider, apiKey: '' },
+      canCallLLM: false,
+      mode: 'fallback_template',
+      profileUsed: provider.profileKey,
+      reason: 'AEGISFLOW_FORCE_FALLBACK=1 disables external LLM calls for deterministic acceptance'
+    };
+  }
+
   return {
     provider,
     canCallLLM: true,

@@ -79,6 +79,39 @@ function syncKnowledgeBase() {
   return result;
 }
 
+function runProductLoopPhase(dateKey) {
+  logLine('INFO', `[product-loop] 开始: ${dateKey}`);
+  const result = runScript('scripts/product-loop/run-daily.js', ['--date', dateKey, '--dry-run']);
+  if (result.ok) {
+    logLine('INFO', '[product-loop] 今日状态、建议和飞书 dry-run 完成');
+  } else {
+    logLine('ERROR', `[product-loop] 失败: ${result.stderr.slice(0, 400)}`);
+  }
+  return result;
+}
+
+function runLearningRoadmapPhase(dateKey) {
+  logLine('INFO', `[learning-roadmap] 开始: ${dateKey}`);
+  const result = runScript('scripts/learning-roadmap/run-learning-roadmap.js', ['--date', dateKey]);
+  if (result.ok) {
+    logLine('INFO', '[learning-roadmap] 路线图、日课、Skill 和 Tutor Agent 完成');
+  } else {
+    logLine('ERROR', `[learning-roadmap] 失败: ${result.stderr.slice(0, 400)}`);
+  }
+  return result;
+}
+
+function runTeamOpsPhase(dateKey) {
+  logLine('INFO', `[teamops] 开始: ${dateKey}`);
+  const result = runScript('scripts/teamops/run-daily-teamops.js', ['--date', dateKey]);
+  if (result.ok) {
+    logLine('INFO', '[teamops] 任务卡、站会卡、风险卡和分享候选完成');
+  } else {
+    logLine('ERROR', `[teamops] 失败: ${result.stderr.slice(0, 400)}`);
+  }
+  return result;
+}
+
 function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw); } catch (_) { return fallback; }
 }
@@ -125,6 +158,27 @@ function main() {
   } catch (error) {
     record('ERROR', `[run-once] 知识库同步异常: ${error.message}`);
     recordError('knowledge-sync', error);
+  }
+
+  try {
+    runProductLoopPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] Product Loop 异常: ${error.message}`);
+    recordError('product-loop', error);
+  }
+
+  try {
+    runLearningRoadmapPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] Learning Roadmap 异常: ${error.message}`);
+    recordError('learning-roadmap', error);
+  }
+
+  try {
+    runTeamOpsPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] TeamOps 异常: ${error.message}`);
+    recordError('teamops', error);
   }
 
   try {

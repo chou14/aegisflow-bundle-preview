@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TeamOpsRiskReport",
+  "type": "object",
+  "required": ["id", "date", "risks", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "date": { "type": "string" },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["signal", "evidence", "recommendation"],
+        "properties": {
+          "signal": {
+            "enum": [
+              "missing_standup",
+              "task_no_update_24h",
+              "task_no_update_48h",
+              "review_timeout",
+              "promise_unresolved",
+              "repeated_delay",
+              "completed_without_acceptance"
+            ]
+          },
+          "evidence": { "type": "array", "items": { "type": "string" } },
+          "recommendation": { "type": "string" }
+        }
+      }
+    },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

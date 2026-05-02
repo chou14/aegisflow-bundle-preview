@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=12
+TOTAL_STEPS=18
 
 run_step() {
   local step_num="$1" label="$2"
@@ -72,7 +72,25 @@ run_step 10 "Learning Engine" bash scripts/acceptance/verify_learning_engine.sh
 run_step 11 "Project Factory" bash scripts/acceptance/verify_project_factory.sh
 
 # Step 12
-run_step 12 "Sandbox Policy" bash scripts/acceptance/verify_sandbox_policy.sh
+run_step 12 "Product Loop" bash scripts/acceptance/verify_product_loop.sh
+
+# Step 13
+run_step 13 "Learning Roadmap" bash scripts/acceptance/verify_learning_roadmap.sh
+
+# Step 14
+run_step 14 "TeamOps Dashboard" bash scripts/acceptance/verify_teamops_dashboard.sh
+
+# Step 15
+run_step 15 "TeamOps Feishu Commands" bash scripts/acceptance/verify_teamops_feishu_commands.sh
+
+# Step 16
+run_step 16 "Device Adapters" bash scripts/acceptance/verify_device_adapters.sh
+
+# Step 17
+run_step 17 "Privacy Boundary" bash scripts/acceptance/verify_privacy_boundary.sh
+
+# Step 18
+run_step 18 "Sandbox Policy" bash scripts/acceptance/verify_sandbox_policy.sh
 
 echo ""
 echo "========================================"

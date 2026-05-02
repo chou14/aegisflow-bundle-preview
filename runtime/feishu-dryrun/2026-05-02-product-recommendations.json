@@ -1,0 +1,33 @@
+{
+  "msg_type": "interactive",
+  "card": {
+    "config": {
+      "wide_screen_mode": true
+    },
+    "header": {
+      "title": {
+        "tag": "plain_text",
+        "content": "Product Loop 今日建议 2026-05-02"
+      },
+      "template": "turquoise"
+    },
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**把今日任务压到三个可验收动作**\n写下 3 个今天必须完成的动作，每个动作都带一个可检查产物路径或验收句子；完成一个再开下一个。\n\nEvidence: plannedCount=24; completionRate=0.33"
+      },
+      {
+        "tag": "markdown",
+        "content": "**把学习输入转成一个可复用卡片**\n从今日阅读或学习路线中选一个概念，补一张包含“问题、机制、实践任务、Mermaid”的知识卡，再把它挂到当前项目任务。\n\nEvidence: dailyReadingCards=10; learningTopics=16"
+      }
+    ]
+  },
+  "meta": {
+    "dryRun": true,
+    "recommendationIds": [
+      "rec_20260502_6cecda8b",
+      "rec_20260502_798245fa"
+    ],
+    "publish": false
+  }
+}

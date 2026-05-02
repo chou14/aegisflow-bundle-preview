@@ -1,0 +1,20 @@
+{
+  "id": "task_20260502_013",
+  "title": "Product Loop and TeamOps acceptance implementation",
+  "priority": "P0",
+  "owner": "leader",
+  "status": "in_progress",
+  "due_at": "2026-05-04T15:56:44.949Z",
+  "acceptance": [
+    "product loop acceptance passed",
+    "teamops acceptance passed",
+    "verify_all includes extension checks"
+  ],
+  "risk_level": "medium",
+  "updates": [],
+  "blockers": [],
+  "acceptanceEvidence": [],
+  "createdAt": "2026-05-02T15:56:44.949Z",
+  "updatedAt": "2026-05-02T15:56:44.949Z",
+  "publish": false
+}

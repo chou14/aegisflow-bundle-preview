@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductLoopRawEvent",
+  "type": "object",
+  "required": ["id", "date", "source", "collectedAt", "payload", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "date": { "type": "string" },
+    "source": { "type": "string" },
+    "collectedAt": { "type": "string" },
+    "payload": { "type": "object" },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

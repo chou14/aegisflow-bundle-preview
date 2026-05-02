@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductLoopDailyState",
+  "type": "object",
+  "required": ["id", "date", "metrics", "evidence", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "date": { "type": "string" },
+    "metrics": { "type": "object" },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductLoopFeedback",
+  "type": "object",
+  "required": ["id", "recommendationId", "executed", "effectiveScore", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "recommendationId": { "type": "string" },
+    "executed": { "type": "boolean" },
+    "effectiveScore": { "type": "number", "minimum": 0, "maximum": 1 },
+    "note": { "type": "string" },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

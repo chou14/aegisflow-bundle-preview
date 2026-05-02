@@ -85,6 +85,7 @@ PROVIDER_OUTPUT=$(node -e "
 try {
   const m = require('${ROOT}/packages/model-router/provider-resolver');
   const r = m.resolveForDecomposition('repo-analyzer');
+  if (r && r.provider && r.provider.apiKey) r.provider.apiKey = '[redacted]';
   console.log(JSON.stringify(r));
 } catch(e) {
   console.log('FAIL:' + e.message.slice(0,200));

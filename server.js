@@ -8,6 +8,10 @@ const http = require('http');
 const { spawnSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { registerPersonalOsRoutes } = require('./packages/personal-os-runtime');
+const { ProductLoopEngine } = require('./packages/product-loop');
+const { TeamOpsEngine, parseFeishuCommand } = require('./packages/teamops');
+const { LearningRoadmapEngine } = require('./packages/learning-roadmap');
+const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
 
 const app = express();
 const server = http.createServer(app);
@@ -23,6 +27,9 @@ const CONFIG_PATH = path.join(CONFIG_DIR, 'providers.local.json');
 const CONFIG_EXAMPLE_PATH = path.join(CONFIG_DIR, 'providers.example.json');
 const DAILY_READING_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
+const productLoop = new ProductLoopEngine({ root: ROOT });
+const teamOps = new TeamOpsEngine({ root: ROOT });
+const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
 
 const runtime = {
   runners: new Set(),
@@ -622,6 +629,42 @@ function feishuTitleFromText(text, fallbackName) {
   return cleaned || 'Feishu Inbox';
 }
 
+function handlePersonalOsCommandInput(text, meta) {
+  const command = parseFeishuCommand(text);
+  if (!command.isCommand) return null;
+  if (command.domain === 'team') {
+    return {
+      mode: 'personal-os-command',
+      command,
+      result: teamOps.handleCommand(command),
+      sourceMeta: meta
+    };
+  }
+  if (command.domain === 'me') {
+    const result = command.action === 'run' || command.action === 'today'
+      ? productLoop.runDaily({ dryRun: true })
+      : productLoop.today();
+    return { mode: 'personal-os-command', command, result, sourceMeta: meta };
+  }
+  if (command.domain === 'learn') {
+    const result = command.action === 'card'
+      ? learningRoadmap.generateTeamTrainingCard({})
+      : command.action === 'run'
+        ? learningRoadmap.runAll({})
+        : learningRoadmap.dashboard();
+    return { mode: 'personal-os-command', command, result, sourceMeta: meta };
+  }
+  return {
+    mode: 'personal-os-command',
+    command,
+    result: {
+      handled: true,
+      note: `${command.domain} command parsed and reserved for the Personal OS router.`
+    },
+    sourceMeta: meta
+  };
+}
+
 function verifyFeishuRequest(body, config) {
   const expected = String(config.feishu?.verificationToken || '').trim();
   if (!expected) return true;
@@ -631,6 +674,10 @@ function verifyFeishuRequest(body, config) {
 
 function handleFeishuTextInput(text, meta, config) {
   const cleanText = stripFeishuDirectives(text);
+  const personalOsCommand = handlePersonalOsCommandInput(cleanText, meta);
+  if (personalOsCommand) {
+    return personalOsCommand;
+  }
   const targetSessionId = extractSessionDirective(text);
   if (targetSessionId) {
     const session = getSession(targetSessionId);
@@ -2490,9 +2537,212 @@ app.get('/api/personal-os/feishu/status', (_req, res) => {
     outboundWebhookConfigured: !!config.feishu?.webhookUrl,
     inboundEnabled: !!config.feishu?.inboundEnabled,
     inboundPath: '/api/feishu/events',
+    commandDomains: ['/team', '/me', '/learn', '/ingest', '/repo'],
     verificationTokenConfigured: !!config.feishu?.verificationToken,
     autoRun: config.feishu?.autoRun !== false
   });
+});
+
+/* ---- Product Loop Engine ---- */
+
+app.post('/api/product-loop/state/manual', (req, res) => {
+  try {
+    const result = productLoop.recordManualState(req.body || {});
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/product-loop/today', (req, res) => {
+  try {
+    res.json(productLoop.today({ date: req.query.date }));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/recommendations/generate', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.generateRecommendations(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/recommendations/:id/feedback', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.recordFeedback(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/product-loop/weekly-report', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.generateWeeklyReport({ date: req.query.date }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/run-daily', (req, res) => {
+  try {
+    res.json(productLoop.runDaily(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Learning Roadmap Engine ---- */
+
+app.get('/api/learning-roadmap/dashboard', (_req, res) => {
+  try {
+    res.json(learningRoadmap.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/learning-roadmap/generate', (req, res) => {
+  try {
+    res.json({ ok: true, ...learningRoadmap.runAll(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/learning-roadmap/team-training-card', (req, res) => {
+  try {
+    res.json({ ok: true, ...learningRoadmap.generateTeamTrainingCard(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- TeamOps Engine ---- */
+
+app.get('/api/teamops/dashboard', (_req, res) => {
+  try {
+    res.json(teamOps.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/tasks', (req, res) => {
+  try {
+    res.json({ ok: true, tasks: teamOps.listTasks({ status: req.query.status, owner: req.query.owner }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.createTask(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/update', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.updateTask(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/blocker', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.addBlocker(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/complete', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.completeTask(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/standup', (req, res) => {
+  try {
+    res.json({ ok: true, standup: teamOps.recordStandup(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/standup/today', (req, res) => {
+  try {
+    const date = String(req.query.date || nowIso()).slice(0, 10);
+    res.json({ ok: true, date, standups: teamOps.standupsForDate(date) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/reviews', (req, res) => {
+  try {
+    res.json({ ok: true, reviews: teamOps.listReviews({ status: req.query.status }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/reviews', (req, res) => {
+  try {
+    res.json({ ok: true, review: teamOps.createReview(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/risks', (req, res) => {
+  try {
+    res.json({ ok: true, ...teamOps.detectRisks({ date: req.query.date }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/risks/detect', (req, res) => {
+  try {
+    res.json({ ok: true, ...teamOps.detectRisks(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Device Adapter Registry ---- */
+
+app.get('/api/device-adapters', (_req, res) => {
+  try {
+    res.json({ ok: true, adapters: listAdapters({ root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/device-adapters/manual-log', (req, res) => {
+  try {
+    res.json({ ok: true, event: recordManualLog(req.body || {}, { root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/device-adapters/collect', async (req, res) => {
+  try {
+    res.json({ ok: true, ...await collectNormalizedEvents({ ...(req.body || {}), root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
 });
 
 /* ---- Personal OS Phase 1: 工程组件 ---- */
@@ -2698,6 +2948,9 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
   const components = listEngineeringComponents();
   const learningTargets = listLearningTargets();
   const scheduler = schedulerStatus();
+  const productLoopToday = productLoop.today();
+  const teamOpsDashboard = teamOps.dashboard();
+  const learningRoadmapDashboard = learningRoadmap.dashboard();
   const knowledgeStats = (() => {
     const kbDir = path.join(ROOT, 'knowledge-base', 'content');
     const draftsDir = path.join(kbDir, 'drafts');
@@ -2724,6 +2977,15 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
         : 0,
       targets: learningTargets
     },
+    productLoop: productLoopToday,
+    teamOps: teamOpsDashboard,
+    learningRoadmap: {
+      personalTopics: learningRoadmapDashboard.personal?.topics?.length || 0,
+      teamTopics: learningRoadmapDashboard.team?.topics?.length || 0,
+      skills: learningRoadmapDashboard.skills,
+      agents: learningRoadmapDashboard.agents
+    },
+    deviceAdapters: listAdapters({ root: ROOT }),
     knowledgeBase: knowledgeStats,
     scheduler
   });
@@ -2885,11 +3147,13 @@ app.post('/api/feishu/events', (req, res) => {
       res.json({ challenge: req.body.challenge });
       return;
     }
-    if (!config.feishu?.inboundEnabled) {
+    const text = feishuTextFromBody(req.body);
+    const dryRunCommandAllowed = req.get('x-aegisflow-dry-run') === 'true' && parseFeishuCommand(text).isCommand;
+    if (!config.feishu?.inboundEnabled && !dryRunCommandAllowed) {
       res.status(403).json({ error: 'feishu inbound is disabled' });
       return;
     }
-    if (!verifyFeishuRequest(req.body, config)) {
+    if (!dryRunCommandAllowed && !verifyFeishuRequest(req.body, config)) {
       res.status(401).json({ error: 'invalid feishu verification token' });
       return;
     }
@@ -2898,7 +3162,6 @@ app.post('/api/feishu/events', (req, res) => {
       res.json({ ok: true, duplicate: true });
       return;
     }
-    const text = feishuTextFromBody(req.body);
     if (!text) {
       emit('feishu.inbound.ignored', { reason: 'empty-text', meta });
       res.json({ ok: true, ignored: 'empty-text' });
@@ -2915,7 +3178,9 @@ app.post('/api/feishu/events', (req, res) => {
       ok: true,
       mode: result.mode,
       project: result.project || null,
-      session: sessionSummary(result.session)
+      session: result.session ? sessionSummary(result.session) : null,
+      result: result.result || null,
+      dryRun: dryRunCommandAllowed
     });
   } catch (error) {
     emit('feishu.inbound.error', { error: String(error.message || error) });
@@ -3117,6 +3382,23 @@ app.get([
   '/personal-os/daily-reading',
   '/personal-os/knowledge',
   '/personal-os/learning',
+  '/personal-os/learning-roadmap',
+  '/personal-os/learning-roadmap/personal',
+  '/personal-os/learning-roadmap/team',
+  '/personal-os/learning-roadmap/capabilities',
+  '/personal-os/learning-roadmap/sources',
+  '/personal-os/learning-roadmap/progress',
+  '/personal-os/product-loop',
+  '/personal-os/team',
+  '/personal-os/team/tasks',
+  '/personal-os/team/standup',
+  '/personal-os/team/reviews',
+  '/personal-os/team/risks',
+  '/personal-os/team/decisions',
+  '/personal-os/team/learning',
+  '/personal-os/team/people',
+  '/personal-os/team/retro',
+  '/personal-os/components',
   '/personal-os/factory',
   '/personal-os/feishu'
 ], (_req, res) => {

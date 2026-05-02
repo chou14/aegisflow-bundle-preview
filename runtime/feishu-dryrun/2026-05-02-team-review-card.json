@@ -1,0 +1,46 @@
+{
+  "msg_type": "interactive",
+  "card": {
+    "config": {
+      "wide_screen_mode": true
+    },
+    "header": {
+      "title": {
+        "tag": "plain_text",
+        "content": "TeamOps Reviews 2026-05-02"
+      },
+      "template": "blue"
+    },
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**Codex acceptance review**\nTask: task_20260502_001 · open\nCodex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。"
+      }
+    ]
+  },
+  "meta": {
+    "kind": "team_review_card",
+    "dryRun": true,
+    "publish": false
+  }
+}

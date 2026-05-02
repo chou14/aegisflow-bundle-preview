@@ -1,0 +1,23 @@
+data_minimization: true
+default_publish: false
+secret_data_forbidden_in_markdown:
+  - api_key
+  - access_token
+  - refresh_token
+  - cookie
+  - ssh_key
+sensitive_data:
+  - health
+  - sleep
+  - location
+  - biometric
+  - minors
+  - video
+rights:
+  export: required
+  delete: required
+  revoke_consent: required
+health_boundary:
+  no_diagnosis: true
+  no_treatment_language: true
+  required_disclaimer: "这不是诊断或治疗建议，只用于个人节律记录和自我管理。"

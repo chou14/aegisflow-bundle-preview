@@ -1,0 +1,35 @@
+{
+  "msg_type": "interactive",
+  "card": {
+    "config": {
+      "wide_screen_mode": true
+    },
+    "header": {
+      "title": {
+        "tag": "plain_text",
+        "content": "团队培训：控制论闭环基础"
+      },
+      "template": "green"
+    },
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**目标**\n让团队理解状态、动作、反馈、修正"
+      },
+      {
+        "tag": "markdown",
+        "content": "**实践任务**\n团队用一个真实任务画出反馈回路。"
+      },
+      {
+        "tag": "markdown",
+        "content": "**来源**\nFeedback Control of Dynamic Systems\nThinking in Systems"
+      }
+    ]
+  },
+  "meta": {
+    "kind": "daily_learning_card",
+    "topicId": "control-loop-basics",
+    "dryRun": true,
+    "publish": false
+  }
+}

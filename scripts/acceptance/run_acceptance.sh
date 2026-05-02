@@ -29,6 +29,12 @@ for item in \
   "retrieval:bash scripts/acceptance/verify_retrieval.sh" \
   "openviking:bash scripts/acceptance/verify_openviking_sync.sh" \
   "engineering_decomposition:bash scripts/acceptance/verify_engineering_decomposition.sh" \
+  "product_loop:bash scripts/acceptance/verify_product_loop.sh" \
+  "learning_roadmap:bash scripts/acceptance/verify_learning_roadmap.sh" \
+  "teamops_dashboard:bash scripts/acceptance/verify_teamops_dashboard.sh" \
+  "teamops_feishu_commands:bash scripts/acceptance/verify_teamops_feishu_commands.sh" \
+  "device_adapters:bash scripts/acceptance/verify_device_adapters.sh" \
+  "privacy_boundary:bash scripts/acceptance/verify_privacy_boundary.sh" \
   "sandbox_policy:bash scripts/acceptance/verify_sandbox_policy.sh"; do
   name="${item%%:*}"
   command="${item#*:}"
@@ -58,6 +64,11 @@ done
     echo "| Project Factory | PASS | task/human gate/sandbox/test/writeback/site checks passed |"
     echo "| Retrieval | PASS | search index and context bundle checks passed |"
     echo "| OpenViking adapter | PASS | local adapter resources generated |"
+    echo "| Product Loop | PASS | state/recommendation/feedback/weekly strategy checks passed |"
+    echo "| Learning Roadmap | PASS | personal/team roadmap, Mermaid progress, skill and tutor checks passed |"
+    echo "| TeamOps | PASS | dashboard, cards, risks, commands and learning candidates passed |"
+    echo "| Device Adapters | PASS | adapter registry and manual normalization passed |"
+    echo "| Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |"
     echo "| Sandbox policy | PASS | policy guardrails validated |"
   else
     echo "| Acceptance Suite | FAIL | See failed commands and command log |"
@@ -82,4 +93,3 @@ done
 
 echo "wrote $REPORT"
 test "$RESULT" = "PASS"
-
