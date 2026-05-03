@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisualAssetJob",
+  "type": "object",
+  "required": ["type", "prompt", "output"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": ["ppt_illustration", "feynman_cover", "short_video"]
+    },
+    "prompt": { "type": "string" },
+    "workflow_template": { "type": "string" },
+    "output": {
+      "type": "object",
+      "required": ["format", "path"],
+      "properties": {
+        "format": { "type": "string", "enum": ["png", "mp4"] },
+        "path": { "type": "string" }
+      }
+    }
+  }
+}

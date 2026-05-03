@@ -1,0 +1,15 @@
+{
+  "name": "Short Video Template",
+  "description": "短视频素材生成",
+  "workflow": {
+    "nodes": []
+  },
+  "defaults": {
+    "positive_prompt": "smooth animation, educational content illustration, clean style",
+    "negative_prompt": "text overlay, watermark, flashing, disturbing imagery",
+    "steps": 30,
+    "cfg_scale": 7,
+    "frame_count": 120,
+    "fps": 24
+  }
+}

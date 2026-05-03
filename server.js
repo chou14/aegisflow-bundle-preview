@@ -13,6 +13,7 @@ const { TeamOpsEngine, parseFeishuCommand } = require('./packages/teamops');
 const { LearningRoadmapEngine } = require('./packages/learning-roadmap');
 const { FeynmanPublishingEngine } = require('./packages/feynman-publishing');
 const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
+const visualizationWorker = require('./apps/worker-visualization');
 
 const app = express();
 const server = http.createServer(app);
@@ -32,6 +33,7 @@ const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
 const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
 const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
+visualizationWorker.init({ root: ROOT });
 
 const runtime = {
   runners: new Set(),
@@ -2856,6 +2858,74 @@ app.post('/api/device-adapters/collect', async (req, res) => {
   }
 });
 
+/* ---- Visualization Engine ---- */
+
+app.post('/api/visualization/render', async (req, res) => {
+  try {
+    const result = await visualizationWorker.render(req.body || {});
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/validate', (req, res) => {
+  try {
+    res.json(visualizationWorker.validate(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/render-batch', async (req, res) => {
+  try {
+    const result = await visualizationWorker.renderBatch(req.body?.jobs || []);
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/artifacts/:id', (req, res) => {
+  try {
+    const artifact = visualizationWorker.getArtifact(req.params.id);
+    if (!artifact) {
+      res.status(404).json({ error: 'artifact not found' });
+      return;
+    }
+    res.json({ ok: true, artifact });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/list', (_req, res) => {
+  try {
+    res.json(visualizationWorker.listArtifacts());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/reactflow/from-diagram-spec', (req, res) => {
+  try {
+    const { transformNodesEdges } = require('./packages/visualization-core/reactflow-transformer');
+    const result = transformNodesEdges(req.body || {});
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/kroki/health', async (_req, res) => {
+  try {
+    const result = await visualizationWorker.krokiHealth();
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
 /* ---- Personal OS Phase 1: 工程组件 ---- */
 
 function listEngineeringComponents() {
@@ -3519,7 +3589,12 @@ app.get([
   '/personal-os/team/retro',
   '/personal-os/components',
   '/personal-os/factory',
-  '/personal-os/feishu'
+  '/personal-os/feishu',
+  '/personal-os/visualization',
+  '/personal-os/visualization/render',
+  '/personal-os/visualization/artifacts',
+  '/personal-os/visualization/reactflow',
+  '/personal-os/visualization/comfyui'
 ], (_req, res) => {
   res.sendFile(path.join(ROOT, 'public', 'personal-os.html'));
 });

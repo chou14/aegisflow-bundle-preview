@@ -32,6 +32,7 @@
     <a href="/personal-os/team" data-route="/personal-os/team">TeamOps</a>
     <a href="/personal-os/components" data-route="/personal-os/components">工程组件</a>
     <a href="/personal-os/feishu" data-route="/personal-os/feishu">飞书状态</a>
+    <a href="/personal-os/visualization" data-route="/personal-os/visualization">可视化</a>
   </nav>
 
   <main class="pos-layout">
@@ -152,9 +153,27 @@
         </div>
         <div id="recent-kb-list" class="pos-card-list"></div>
       </article>
+
+      <!-- 可视化引擎 -->
+      <article class="pos-panel wide-2" id="visualization-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">可视化引擎</div>
+          <button id="vis-refresh-btn" class="ghost-btn compact-btn" type="button">刷新</button>
+        </div>
+        <div class="dock-title-row" style="margin-top:8px;gap:8px;">
+          <button id="vis-render-sample-btn" class="teal-btn compact-btn" type="button">渲染示例</button>
+          <button id="vis-render-md-btn" class="ghost-btn compact-btn" type="button">渲染知识库 Mermaid</button>
+        </div>
+        <div id="vis-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div id="vis-output" class="mini-stack" style="margin-top:12px;"></div>
+      </article>
     </section>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+  </script>
   <script src="/personal-os.js"></script>
 </body>
 </html>

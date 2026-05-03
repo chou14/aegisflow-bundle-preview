@@ -27,6 +27,7 @@ function routeName() {
   if (route.includes('/team')) return 'teamops';
   if (route.endsWith('/components')) return 'components';
   if (route.endsWith('/feishu')) return 'feishu';
+  if (route.includes('/visualization')) return 'visualization';
   return 'overview';
 }
 
@@ -254,6 +255,100 @@ async function renderRecentKnowledge() {
   }
 }
 
+/* ---- 可视化引擎 ---- */
+
+async function renderVisualization() {
+  const panel = posQs('visualization-panel');
+  if (!panel) return;
+  panel.style.display = 'block';
+
+  try {
+    const data = await fetchJson('/api/visualization/list');
+    const artifacts = data.artifacts || [];
+    const statusDiv = posQs('vis-status');
+    const outputDiv = posQs('vis-output');
+
+    statusDiv.textContent = `共 ${artifacts.length} 个渲染产物 (artifacts/diagrams/)`;
+
+    outputDiv.innerHTML = artifacts.length
+      ? artifacts.map((a) => `
+        <div class="pos-reading-card">
+          <div class="dock-title-row">
+            <strong>${posEscape(a.id)}</strong>
+          </div>
+          <div class="field-hint">SVG: ${posEscape(a.svg_path)}</div>
+          ${a.source_path ? `<div class="field-hint">源码: ${posEscape(a.source_path)}</div>` : ''}
+          <div class="mermaid-render-container" id="mermaid-render-${posEscape(a.id)}" style="margin-top:12px;min-height:100px;padding:12px;border:1px solid rgba(33,51,56,0.1);border-radius:6px;background:#fafafa;"></div>
+        </div>
+      `).join('')
+      : '<div class="field-hint">暂无渲染产物。点击"渲染示例"生成第一批图。</div>';
+
+    // 尝试加载并渲染 Mermaid
+    for (const a of artifacts) {
+      const container = posQs(`mermaid-render-${a.id}`);
+      if (!container || !a.source_path) continue;
+      try {
+        // 从源码路径读取内容
+        const srcResp = await fetch(`/${a.source_path}`);
+        if (srcResp.ok) {
+          const source = await srcResp.text();
+          const type = source.match(/^(flowchart|graph|sequenceDiagram|mindmap|stateDiagram)/);
+          const diagramType = type ? type[1] : 'flowchart';
+          const diagramId = 'mermaid-' + a.id;
+          const { svg } = await mermaid.render(diagramId, source);
+          container.innerHTML = svg;
+        }
+      } catch (_) {
+        container.innerHTML = '<div class="field-hint">Mermaid 渲染失败</div>';
+      }
+    }
+  } catch (error) {
+    const statusDiv = posQs('vis-status');
+    if (statusDiv) statusDiv.textContent = `加载失败：${String(error.message || error).slice(0, 200)}`;
+  }
+}
+
+async function renderVisualizationSample() {
+  const statusDiv = posQs('vis-status');
+  const button = posQs('vis-render-sample-btn');
+  button.disabled = true;
+  statusDiv.textContent = '正在渲染示例图表…';
+
+  try {
+    const result = await fetchJson('/api/visualization/render-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jobs: [
+          { engine: 'mermaid', diagram_type: 'flowchart', source: 'flowchart TD\n  A[采集] --> B[拆解]\n  B --> C[入库]\n  C --> D[知识库]', formats: ['svg'] },
+          { engine: 'mermaid', diagram_type: 'sequence', source: 'sequenceDiagram\n  participant U as User\n  participant S as Server\n  U->>S: 请求数据\n  S-->>U: 返回结果', formats: ['svg'] },
+          { engine: 'mermaid', diagram_type: 'mindmap', source: 'mindmap\n  root((可视化引擎))\n    Mermaid.js\n      前端渲染\n    Kroki\n      服务端渲染', formats: ['svg'] }
+        ]
+      })
+    });
+    statusDiv.textContent = `渲染完成：${result.rendered}/${result.total} 成功`;
+
+    // 用前端 Mermaid 直接就地渲染
+    const outputDiv = posQs('vis-output');
+    const samples = [
+      { id: 'front-sample-1', type: 'flowchart', source: 'flowchart TD\n  A[采集] --> B[拆解]\n  B --> C[入库]\n  C --> D[知识库]' },
+      { id: 'front-sample-2', type: 'sequence', source: 'sequenceDiagram\n  participant U as User\n  participant S as Server\n  U->>S: 请求数据\n  S-->>U: 返回结果' },
+      { id: 'front-sample-3', type: 'mindmap', source: 'mindmap\n  root((可视化引擎))\n    Mermaid.js\n      前端渲染\n    Kroki\n      服务端渲染' }
+    ];
+
+    let html = '<div class="dock-title" style="margin-bottom:8px;">前端即时渲染 (Mermaid.js)</div>';
+    for (const s of samples) {
+      const { svg } = await mermaid.render(s.id, s.source);
+      html += `<div class="pos-reading-card"><strong>${posEscape(s.type)}</strong><div style="margin-top:8px;padding:12px;border:1px solid rgba(33,51,56,0.1);border-radius:6px;background:#fafafa;">${svg}</div></div>`;
+    }
+    outputDiv.innerHTML = html;
+  } catch (error) {
+    statusDiv.textContent = `渲染失败：${String(error.message || error).slice(0, 200)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 /* ---- 主刷新 ---- */
 
 async function refreshDashboard() {
@@ -272,6 +367,15 @@ async function refreshDashboard() {
     renderScheduler(data.scheduler || {});
     renderKnowledgeStats(data.knowledgeBase || {});
     await renderRecentKnowledge();
+
+    // 可视化页面
+    if (route === 'visualization') {
+      await renderVisualization();
+    } else {
+      const visPanel = posQs('visualization-panel');
+      if (visPanel) visPanel.style.display = 'none';
+    }
+
     posQs('pos-run-status').textContent = `${route === 'overview' ? '总览' : route} · 最新刷新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
   } catch (error) {
     posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
@@ -368,6 +472,20 @@ const ingestInput = posQs('ingest-url-input');
 if (ingestInput) {
   ingestInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') runIngestUrl();
+  });
+}
+
+/* ---- 可视化事件绑定 ---- */
+
+const visRenderSampleBtn = posQs('vis-render-sample-btn');
+if (visRenderSampleBtn) {
+  visRenderSampleBtn.addEventListener('click', renderVisualizationSample);
+}
+
+const visRefreshBtn = posQs('vis-refresh-btn');
+if (visRefreshBtn) {
+  visRefreshBtn.addEventListener('click', async () => {
+    await renderVisualization();
   });
 }
 

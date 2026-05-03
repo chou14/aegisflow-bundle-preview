@@ -178,6 +178,30 @@ body::before {
   font-size: 12px;
 }
 
+/* ---- Visualization Engine ---- */
+
+.mermaid-render-container {
+  overflow-x: auto;
+}
+
+.mermaid-render-container svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.mermaid-render-container svg .node rect,
+.mermaid-render-container svg .node circle,
+.mermaid-render-container svg .node polygon {
+  stroke-width: 1.5px;
+}
+
+.vis-action-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
 .mini-row {
   display: flex;
   justify-content: space-between;

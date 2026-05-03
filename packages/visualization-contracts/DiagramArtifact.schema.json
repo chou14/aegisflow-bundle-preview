@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiagramArtifact",
+  "type": "object",
+  "required": ["id", "spec_id", "engine", "diagram_type", "status"],
+  "properties": {
+    "id": { "type": "string" },
+    "spec_id": { "type": "string" },
+    "engine": { "type": "string" },
+    "diagram_type": { "type": "string" },
+    "source_path": { "type": "string" },
+    "svg_path": { "type": "string" },
+    "png_path": { "type": ["string", "null"] },
+    "pdf_path": { "type": ["string", "null"] },
+    "status": { "type": "string", "enum": ["rendered", "failed", "pending"] },
+    "error_path": { "type": ["string", "null"] },
+    "error_message": { "type": ["string", "null"] },
+    "created_at": { "type": "string" }
+  }
+}

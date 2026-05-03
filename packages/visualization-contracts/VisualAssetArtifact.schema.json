@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisualAssetArtifact",
+  "type": "object",
+  "required": ["id", "asset_type", "status", "created_at"],
+  "properties": {
+    "id": { "type": "string" },
+    "asset_type": {
+      "type": "string",
+      "enum": ["image", "video"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["generated", "failed", "pending"]
+    },
+    "prompt": { "type": "string" },
+    "workflow": { "type": "string" },
+    "model": { "type": "string" },
+    "output_path": { "type": "string" },
+    "created_at": { "type": "string" },
+    "error_message": { "type": ["string", "null"] }
+  }
+}
