@@ -112,6 +112,18 @@ function runTeamOpsPhase(dateKey) {
   return result;
 }
 
+function runFeynmanPhase(dateKey) {
+  logLine('INFO', `[feynman] 开始: ${dateKey}`);
+  const taskResult = runScript('scripts/feynman/generate-output-task.js', ['--date', dateKey]);
+  const draftResult = runScript('scripts/feynman/create-feynman-draft.js', ['--date', dateKey]);
+  if (taskResult.ok && draftResult.ok) {
+    logLine('INFO', '[feynman] 输出任务和费曼草稿完成');
+  } else {
+    logLine('ERROR', `[feynman] 失败: ${(taskResult.stderr || draftResult.stderr).slice(0, 400)}`);
+  }
+  return { ok: taskResult.ok && draftResult.ok, taskResult, draftResult };
+}
+
 function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw); } catch (_) { return fallback; }
 }
@@ -179,6 +191,13 @@ function main() {
   } catch (error) {
     record('ERROR', `[run-once] TeamOps 异常: ${error.message}`);
     recordError('teamops', error);
+  }
+
+  try {
+    runFeynmanPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] Feynman 异常: ${error.message}`);
+    recordError('feynman', error);
   }
 
   try {

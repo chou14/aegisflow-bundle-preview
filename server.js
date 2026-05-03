@@ -11,6 +11,7 @@ const { registerPersonalOsRoutes } = require('./packages/personal-os-runtime');
 const { ProductLoopEngine } = require('./packages/product-loop');
 const { TeamOpsEngine, parseFeishuCommand } = require('./packages/teamops');
 const { LearningRoadmapEngine } = require('./packages/learning-roadmap');
+const { FeynmanPublishingEngine } = require('./packages/feynman-publishing');
 const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
 
 const app = express();
@@ -30,6 +31,7 @@ const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
 const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
 const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
+const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
 
 const runtime = {
   runners: new Set(),
@@ -653,6 +655,14 @@ function handlePersonalOsCommandInput(text, meta) {
         ? learningRoadmap.runAll({})
         : learningRoadmap.dashboard();
     return { mode: 'personal-os-command', command, result, sourceMeta: meta };
+  }
+  if (command.domain === 'feynman') {
+    return {
+      mode: 'personal-os-command',
+      command,
+      result: feynmanPublishing.handleCommand(command),
+      sourceMeta: meta
+    };
   }
   return {
     mode: 'personal-os-command',
@@ -2537,7 +2547,7 @@ app.get('/api/personal-os/feishu/status', (_req, res) => {
     outboundWebhookConfigured: !!config.feishu?.webhookUrl,
     inboundEnabled: !!config.feishu?.inboundEnabled,
     inboundPath: '/api/feishu/events',
-    commandDomains: ['/team', '/me', '/learn', '/ingest', '/repo'],
+    commandDomains: ['/team', '/me', '/learn', '/feynman', '/ingest', '/repo', '/codex'],
     verificationTokenConfigured: !!config.feishu?.verificationToken,
     autoRun: config.feishu?.autoRun !== false
   });
@@ -2615,6 +2625,107 @@ app.post('/api/learning-roadmap/generate', (req, res) => {
 app.post('/api/learning-roadmap/team-training-card', (req, res) => {
   try {
     res.json({ ok: true, ...learningRoadmap.generateTeamTrainingCard(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Feynman Publishing Engine ---- */
+
+app.get('/api/personal-os/feynman/dashboard', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/feynman/debt', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.outputDebt());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/generate-task', (req, res) => {
+  try {
+    res.json(feynmanPublishing.generateOutputTask(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/create-draft', (req, res) => {
+  try {
+    res.json(feynmanPublishing.createDraft(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/review-draft', (req, res) => {
+  try {
+    res.json(feynmanPublishing.reviewDraft(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/promote', (req, res) => {
+  try {
+    res.json(feynmanPublishing.promoteToPublic(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/publish/status', (_req, res) => {
+  try {
+    res.json({
+      ok: true,
+      publishing: feynmanPublishing.dashboard().publicSite,
+      policy: {
+        defaultPublish: false,
+        requirePublishTrue: true,
+        requireSensitivityPublic: true,
+        requireSourceRefs: true,
+        requireSensitiveScan: true
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/sync', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.syncPublishableNotes());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/build', (_req, res) => {
+  try {
+    const sync = feynmanPublishing.syncPublishableNotes();
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({ ok: build.ok, sync, build });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/deploy', (req, res) => {
+  try {
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({
+      ok: build.ok,
+      deployed: false,
+      reason: 'deployment requires explicit shell confirmation and target environment',
+      build,
+      requested: req.body || {}
+    });
   } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
   }
@@ -2951,6 +3062,7 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
   const productLoopToday = productLoop.today();
   const teamOpsDashboard = teamOps.dashboard();
   const learningRoadmapDashboard = learningRoadmap.dashboard();
+  const feynmanDashboard = feynmanPublishing.dashboard();
   const knowledgeStats = (() => {
     const kbDir = path.join(ROOT, 'knowledge-base', 'content');
     const draftsDir = path.join(kbDir, 'drafts');
@@ -2979,6 +3091,7 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
     },
     productLoop: productLoopToday,
     teamOps: teamOpsDashboard,
+    feynman: feynmanDashboard,
     learningRoadmap: {
       personalTopics: learningRoadmapDashboard.personal?.topics?.length || 0,
       teamTopics: learningRoadmapDashboard.team?.topics?.length || 0,
@@ -3389,6 +3502,12 @@ app.get([
   '/personal-os/learning-roadmap/sources',
   '/personal-os/learning-roadmap/progress',
   '/personal-os/product-loop',
+  '/personal-os/feynman',
+  '/personal-os/feynman/today',
+  '/personal-os/feynman/drafts',
+  '/personal-os/feynman/output-debt',
+  '/personal-os/publishing',
+  '/personal-os/publishing/public-site',
   '/personal-os/team',
   '/personal-os/team/tasks',
   '/personal-os/team/standup',

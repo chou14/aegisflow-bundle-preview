@@ -94,7 +94,7 @@ function frontmatter(fields) {
 
 function parseFeishuCommand(text) {
   const raw = String(text || '').trim();
-  const match = raw.match(/^\/(team|me|learn|ingest|repo)(?:\s+([\s\S]*))?$/i);
+  const match = raw.match(/^\/(team|me|learn|ingest|repo|feynman|codex)(?:\s+([\s\S]*))?$/i);
   if (!match) return { isCommand: false, raw };
   const domain = match[1].toLowerCase();
   const rest = String(match[2] || '').trim();

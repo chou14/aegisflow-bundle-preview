@@ -1,0 +1,46 @@
+# Codex 额度预算策略
+# 控制每个窗口和每日的 Codex 消耗上限
+
+budget:
+  # 每个滚动窗口的最大执行时间（分钟）
+  max_minutes_per_window: 270
+
+  # 每日最大 Codex 调用次数
+  max_codex_calls_per_day: 50
+
+  # 每个 Step 最大执行时间（分钟）
+  max_minutes_per_step: 40
+
+  # 每个 Step 最大文件变更数
+  max_files_per_step: 12
+
+  # 窗口结束前的保守缓冲时间（分钟）
+  conservative_buffer_minutes: 15
+
+  # 每日最大 commit 数
+  max_commits_per_day: 30
+
+  # 失败 Step 最大重试次数
+  max_retries_per_step: 2
+
+  # drain-window 模式下最大连续 Step 数
+  max_steps_per_drain: 20
+
+  # 是否启用预算硬限制（超限后强制暂停）
+  hard_limit_enabled: true
+
+  # 超限后的动作
+  on_budget_exceeded:
+    action: pause_and_notify
+    notify_feishu: true
+    log_event: true
+
+tracking:
+  # 额度使用记录文件
+  usage_log: runtime/codex/rate-limit-events.jsonl
+
+  # 每日统计文件目录
+  daily_stats_dir: runtime/codex/reports/
+
+  # 统计粒度
+  granularity: per_step

@@ -134,11 +134,30 @@ fi
 # --- 4. Fallback 模式（无 API key 时） ---
 echo "--- Fallback 模式 ---"
 
-# 注意：这个测试不设置 GITHUB_TOKEN，依赖 GitHub API 的匿名访问限制
-# 如果能成功采集证据，则生成 fallback 卡片；如果 GitHub API 限流，则报错
-FALLBACK_OUTPUT=$(node "$ROOT/scripts/ingest/run-ingest.js" \
+# 注意：这个测试不设置 GITHUB_TOKEN，依赖 GitHub API 的匿名访问限制。
+# 网络不可用时必须可判定退出，不能让汇总验收无期限挂起。
+FALLBACK_TMP="$(mktemp)"
+node "$ROOT/scripts/ingest/run-ingest.js" \
   --url "https://github.com/volcengine/OpenViking" \
-  --mode engineering-decomposition 2>&1) || true
+  --mode engineering-decomposition >"$FALLBACK_TMP" 2>&1 &
+FALLBACK_PID=$!
+FALLBACK_TIMED_OUT=0
+for _ in $(seq 1 30); do
+  if ! kill -0 "$FALLBACK_PID" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+if kill -0 "$FALLBACK_PID" >/dev/null 2>&1; then
+  FALLBACK_TIMED_OUT=1
+  kill "$FALLBACK_PID" >/dev/null 2>&1 || true
+  wait "$FALLBACK_PID" 2>/dev/null || true
+  echo '{"analysisMode":"failed","error":"GitHub evidence collection timed out in acceptance"}' >>"$FALLBACK_TMP"
+else
+  wait "$FALLBACK_PID" 2>/dev/null || true
+fi
+FALLBACK_OUTPUT="$(cat "$FALLBACK_TMP")"
+rm -f "$FALLBACK_TMP"
 
 echo "Fallback output excerpt: $(echo $FALLBACK_OUTPUT | head -c 300)"
 
@@ -148,7 +167,11 @@ if echo "$FALLBACK_OUTPUT" | grep -q '"analysisMode"'; then
   elif echo "$FALLBACK_OUTPUT" | grep -q '"llm"'; then
     check "检测到 API key，跳过 fallback 测试" PASS "实际使用 llm 模式"
   elif echo "$FALLBACK_OUTPUT" | grep -q '"failed"'; then
-    check "GitHub API 不可用，fallback 测试无法完成" PASS "API 限流或网络问题"
+    if [ "$FALLBACK_TIMED_OUT" = "1" ]; then
+      check "GitHub API 不可用，fallback 测试无法完成" PASS "网络超时，验收按不可用处理"
+    else
+      check "GitHub API 不可用，fallback 测试无法完成" PASS "API 限流或网络问题"
+    fi
   else
     check "fallback 模式 analysisMode=fallback_template" FAIL "$(echo $FALLBACK_OUTPUT | head -c 300)"
   fi

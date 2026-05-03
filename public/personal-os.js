@@ -21,6 +21,8 @@ function routeName() {
   if (route.endsWith('/knowledge')) return 'knowledge';
   if (route.endsWith('/learning')) return 'learning';
   if (route.includes('/product-loop')) return 'product-loop';
+  if (route.includes('/feynman')) return 'feynman';
+  if (route.includes('/publishing')) return 'publishing';
   if (route.includes('/learning-roadmap')) return 'learning-roadmap';
   if (route.includes('/team')) return 'teamops';
   if (route.endsWith('/components')) return 'components';
@@ -43,7 +45,7 @@ function renderOverview(data) {
   const cards = [
     { label: 'Daily Cards', value: data.counts?.cards ?? 0, accent: 'default' },
     { label: 'Repo Cards', value: data.counts?.repoCards ?? 0, accent: 'default' },
-    { label: 'Feynman', value: data.counts?.feynman ?? 0, accent: 'default' },
+    { label: 'Feynman', value: data.feynman?.counts?.drafts ?? data.counts?.feynman ?? 0, accent: 'cyan', subtext: `公开 ${data.feynman?.counts?.publicPosts || 0} · 债务 ${data.feynman?.counts?.candidates || 0}` },
     { label: '工程组件', value: (data.engineeringComponents?.components || []).length, accent: 'cyan', subtext: `${data.engineeringComponents?.withMermaid || 0} 含 Mermaid DAG` },
     { label: '学习目标', value: data.learning?.totalTargets ?? 0, accent: 'amber', subtext: `平均掌握度 ${Math.round((data.learning?.avgMastery || 0) * 100)}%` },
     { label: '知识库', value: `${(data.knowledgeBase?.drafts || 0) + (data.knowledgeBase?.lessons || 0) + (data.knowledgeBase?.reports || 0)}`, accent: 'violet', subtext: `Draft ${data.knowledgeBase?.drafts || 0} · Lesson ${data.knowledgeBase?.lessons || 0} · Report ${data.knowledgeBase?.reports || 0}` }
@@ -161,6 +163,22 @@ function renderTeamOps(teamOps) {
   ].join('');
 }
 
+function renderFeynman(feynman) {
+  const container = posQs('feynman-status');
+  if (!container) return;
+  const counts = feynman?.counts || {};
+  const debt = feynman?.debt?.summary || {};
+  const drafts = feynman?.latestDrafts || [];
+  container.innerHTML = [
+    `<div class="mini-row"><span>待输出主题</span><strong>${counts.candidates || 0}</strong></div>`,
+    `<div class="mini-row"><span>草稿</span><strong>${counts.drafts || 0}</strong></div>`,
+    `<div class="mini-row"><span>已公开</span><strong>${counts.publicPosts || 0}</strong></div>`,
+    `<div class="mini-row"><span>发布门禁</span><strong>publish:true + public + scan</strong></div>`,
+    `<div class="mini-item"><strong>下一步</strong><div class="field-hint">${posEscape(debt.nextAction || '暂无明显输出债务')}</div></div>`,
+    ...drafts.slice(0, 3).map((draft) => `<div class="mini-item"><strong>${posEscape(draft.title)}</strong><div class="field-hint">${posEscape(draft.path)} · publish:${draft.publish ? 'true' : 'false'}</div></div>`)
+  ].join('');
+}
+
 /* ---- 工程组件 ---- */
 
 function renderComponents(components) {
@@ -247,6 +265,7 @@ async function refreshDashboard() {
     renderFeishu(data.feishu || {});
     renderLearning(data.learning || {});
     renderProductLoop(data.productLoop || {});
+    renderFeynman(data.feynman || {});
     renderLearningRoadmap(data.learningRoadmap || {});
     renderTeamOps(data.teamOps || {});
     renderComponents(data.engineeringComponents || {});

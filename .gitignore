@@ -16,6 +16,11 @@ exports/
 sandboxes/workspaces/*
 !sandboxes/workspaces/.gitkeep
 services/quartz/dist/
+runtime/codex/
+runtime/feishu-dryrun/*.json
+public-site/dist/
+public-site/sync-manifest.json
+public-site/content/feynman/acceptance-*.md
 
 # Local secrets and endpoint configuration.
 config/providers.local.json

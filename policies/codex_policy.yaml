@@ -1,0 +1,88 @@
+# Codex Autopilot 策略
+# 核心原则：不绕过 Codex 频率限制，只做额度感知的任务编排
+
+codex:
+  enabled: true
+
+  mode:
+    run_style: quota_aware_autopilot
+    use_codex_exec: true
+    use_codex_app_automations: false
+    never_bypass_platform_limits: true
+
+  quota:
+    window_hours: 5
+    cooldown_strategy: wait_until_next_window
+    conservative_buffer_minutes: 15
+    on_rate_limited:
+      action: pause_and_checkpoint
+      fallback_to_non_codex_tasks: true
+      notify_feishu: true
+    max_parallel_codex_runs: 1
+
+  task_selection:
+    codex_priority:
+      - failing_tests
+      - acceptance_blocker
+      - code_implementation
+      - bugfix
+      - code_review
+      - refactor_with_tests
+    non_codex_priority:
+      - requirements_refine
+      - markdown_docs
+      - mermaid_generation
+      - research_summary
+      - task_decomposition
+
+  step_limits:
+    max_minutes_per_step: 40
+    max_files_per_step: 12
+    require_checkpoint_after_each_step: true
+    require_acceptance_script: true
+
+  git:
+    require_worktree: true
+    branch_prefix: autopilot/
+    commit_after_successful_step: true
+    never_push_main: true
+    require_review_before_merge: true
+
+  sandbox:
+    default_mode: workspace_write
+    network: restricted
+    allowed_commands:
+      - pnpm
+      - npm
+      - node
+      - bash
+      - git
+      - docker
+    forbidden_paths:
+      - ~/.ssh
+      - ~/.aws
+      - ~/.config
+      - ~/Documents
+      - ~/Desktop/private
+    require_prompt_for:
+      - docker compose up
+      - git push
+      - rm -rf
+      - network_access
+
+  fallback:
+    enabled: true
+    models:
+      non_codex_tasks:
+        - any_local_model
+        - basic_chat_model
+      code_review:
+        editor_required: true
+        human_required: true
+
+  reporting:
+    feishu_enabled: true
+    report_every_step: true
+    report_on_pause: true
+    report_on_failure: true
+    dry_run_mode: true

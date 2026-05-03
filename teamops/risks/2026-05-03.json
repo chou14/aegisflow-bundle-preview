@@ -1,0 +1,16 @@
+{
+  "id": "risk_report_2026-05-03",
+  "date": "2026-05-03",
+  "generatedAt": "2026-05-03T01:23:33.618Z",
+  "risks": [],
+  "allowedSignals": [
+    "missing_standup",
+    "task_no_update_24h",
+    "task_no_update_48h",
+    "review_timeout",
+    "promise_unresolved",
+    "repeated_delay",
+    "completed_without_acceptance"
+  ],
+  "publish": false
+}

@@ -70,6 +70,12 @@ function validateContracts() {
   requireFile('schemas/product-loop/weekly_report.schema.json');
   requireFile('schemas/teamops/task_card.schema.json');
   requireFile('schemas/teamops/risk_report.schema.json');
+  requireFile('packages/feynman-publishing/index.js');
+  requireFile('scripts/feynman/generate-output-task.js');
+  requireFile('scripts/feynman/create-feynman-draft.js');
+  requireFile('scripts/feynman/scan-sensitive-content.js');
+  requireFile('scripts/publish/sync-publishable-notes.js');
+  requireFile('scripts/publish/build-public-site.js');
 }
 
 function validatePolicies() {
@@ -80,7 +86,8 @@ function validatePolicies() {
     'policies/privacy_policy.yaml',
     'policies/retrieval_policy.yaml',
     'policies/sandbox_policy.yaml',
-    'policies/teamops_policy.yaml'
+    'policies/teamops_policy.yaml',
+    'policies/publishing_policy.yaml'
   ];
 
   for (const policyFile of policyFiles) {
@@ -101,11 +108,15 @@ function validatePolicies() {
   }
   const privacyPolicy = readYaml('policies/privacy_policy.yaml');
   const teamopsPolicy = readYaml('policies/teamops_policy.yaml');
+  const publishingPolicy = readYaml('policies/publishing_policy.yaml');
   if (privacyPolicy?.default_publish !== false) {
     throw new Error('policies/privacy_policy.yaml must keep default_publish=false');
   }
   if (!Array.isArray(teamopsPolicy?.risk_detection?.forbidden_labels) || !teamopsPolicy.risk_detection.forbidden_labels.includes('不靠谱')) {
     throw new Error('policies/teamops_policy.yaml must define forbidden personality labels');
+  }
+  if (publishingPolicy?.publishing?.default_publish !== false || publishingPolicy?.publishing?.require_sensitivity_public !== true) {
+    throw new Error('policies/publishing_policy.yaml must keep public publishing gated');
   }
 }
 

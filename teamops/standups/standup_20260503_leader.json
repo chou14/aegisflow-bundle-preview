@@ -1,0 +1,16 @@
+{
+  "id": "standup_20260503_leader",
+  "date": "2026-05-03",
+  "member": "leader",
+  "yesterday": [
+    "完成 Product Loop 核心脚本"
+  ],
+  "today": [
+    "补齐 TeamOps 验收和页面"
+  ],
+  "blockers": [],
+  "needsReview": false,
+  "needsDecision": false,
+  "createdAt": "2026-05-03T01:23:33.515Z",
+  "publish": false
+}

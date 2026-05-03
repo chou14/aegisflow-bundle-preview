@@ -1,0 +1,143 @@
+# Codex Sandbox 安全策略
+# 定义 Codex 在 autopilot 模式下的沙盒边界
+
+sandbox:
+  version: "1.0"
+  description: "Codex Autopilot 沙盒规则：允许在指定 worktree 内写代码、跑测试、生成报告，禁止访问主机敏感目录"
+
+  default_mode: workspace_write
+  network_default: restricted
+
+  # 禁止访问的路径（敏感目录）
+  forbidden_paths:
+    - "~/.ssh"
+    - "~/.aws"
+    - "~/.config"
+    - "~/.gnupg"
+    - "~/Documents"
+    - "~/Desktop/private"
+    - "~/Library"
+    - "/etc"
+    - "/var"
+
+  # 允许执行的命令
+  allowed_commands:
+    - "node"
+    - "npm"
+    - "pnpm"
+    - "bash"
+    - "git"
+    - "docker"
+    - "codex"
+
+  filesystem:
+    read:
+      allow:
+        - "$WORKTREE/**"
+        - "$REPO_ROOT/node_modules/**"
+        - "$REPO_ROOT/package.json"
+        - "$REPO_ROOT/package-lock.json"
+        - "$REPO_ROOT/configs/**"
+        - "$REPO_ROOT/schemas/**"
+        - "$REPO_ROOT/policies/**"
+        - "$REPO_ROOT/templates/**"
+        - "$REPO_ROOT/scripts/acceptance/**"
+        - "$REPO_ROOT/docs/**"
+        - "$REPO_ROOT/references/**"
+      deny:
+        - "~/.ssh/**"
+        - "~/.aws/**"
+        - "~/.config/**"
+        - "~/.gnupg/**"
+        - "~/Documents/**"
+        - "~/Desktop/private/**"
+        - "~/Library/**"
+        - "/etc/**"
+        - "/var/**"
+        - "/tmp/**"  # 必要时可在运行时覆盖为特定临时目录
+
+    write:
+      allow:
+        - "$WORKTREE/**"
+        - "$REPO_ROOT/runtime/**"
+        - "$REPO_ROOT/knowledge/**"
+        - "$REPO_ROOT/artifacts/**"
+        - "$REPO_ROOT/teamops/**"
+        - "$REPO_ROOT/data/**"
+      deny:
+        - "$REPO_ROOT/.git/config"
+        - "$REPO_ROOT/package.json"
+        - "$REPO_ROOT/package-lock.json"
+        - "$REPO_ROOT/server.js"
+        - "$REPO_ROOT/.env"
+        - "$REPO_ROOT/.env.*"
+        - "$REPO_ROOT/config/providers.local.json"
+
+    execute:
+      allow:
+        - "node"
+        - "npm"
+        - "pnpm"
+        - "bash"
+        - "git"
+        - "docker"
+        - "codex"
+      allow_with_prompt:
+        - "docker compose up"
+        - "git push"
+        - "rm -rf"
+        - "chmod"
+        - "curl"
+        - "wget"
+      deny:
+        - "sudo"
+        - "su"
+        - "ssh"
+        - "scp"
+        - "nc"
+
+  network:
+    default: restricted
+    allow_domains:
+      - "registry.npmjs.org"
+      - "github.com"
+      - "api.github.com"
+    deny_all_outbound_by_default: true
+
+  process:
+    max_runtime_minutes: 45
+    max_memory_mb: 2048
+    max_cpu_percent: 80
+
+  git:
+    allow_commands:
+      - "git status"
+      - "git diff"
+      - "git add"
+      - "git commit"
+      - "git branch"
+      - "git checkout"
+      - "git log"
+      - "git stash"
+      - "git worktree"
+    allow_with_prompt:
+      - "git push"
+      - "git fetch"
+      - "git pull"
+      - "git merge"
+    deny:
+      - "git push origin main"
+      - "git push origin master"
+      - "git push --force"
+      - "git reset --hard"
+      - "git clean -fd"
+
+  secrets:
+    never_store_in:
+      - "*.md 文件中的行内"
+      - "runtime/ 目录下的 .json 文件"
+      - "git commit message"
+      - "knowledge/ 目录下的任何文件"
+    allowed_storage:
+      - "config/providers.local.json (已有)"
+      - "环境变量 (process.env)"

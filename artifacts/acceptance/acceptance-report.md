@@ -1,8 +1,8 @@
 # AegisFlow Personal OS Acceptance Report
 
-- Date: 2026-05-01T13:34:29Z
+- Date: 2026-05-03T01:10:30Z
 - Branch: personal-os-engineering
-- Commit: 15b3b88
+- Commit: 68ef8c1
 - Overall Result: PASS
 - Command Log: artifacts/acceptance/acceptance-commands.log
 
@@ -16,7 +16,15 @@
 | Project Factory | PASS | task/human gate/sandbox/test/writeback/site checks passed |
 | Retrieval | PASS | search index and context bundle checks passed |
 | OpenViking adapter | PASS | local adapter resources generated |
+| Product Loop | PASS | state/recommendation/feedback/weekly strategy checks passed |
+| Learning Roadmap | PASS | personal/team roadmap, Mermaid progress, skill and tutor checks passed |
+| TeamOps | PASS | dashboard, cards, risks, commands and learning candidates passed |
+| Device Adapters | PASS | adapter registry and manual normalization passed |
+| Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |
 | Sandbox policy | PASS | policy guardrails validated |
+| Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |
+| Public Site | PASS | publish gate sync, static build and deploy guards passed |
+| Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |
 
 ## Failed Commands
 

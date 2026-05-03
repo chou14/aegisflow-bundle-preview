@@ -1,0 +1,15 @@
+{
+  "id": "retro_2026-05-03",
+  "date": "2026-05-03",
+  "generatedAt": "2026-05-03T01:23:33.718Z",
+  "completedTasks": 0,
+  "activeTasks": 13,
+  "openReviews": 13,
+  "riskSignals": 0,
+  "actions": [
+    "把没有验收证据的完成项补齐 evidence。",
+    "把高风险或阻塞项拆成下一工作日第一动作。",
+    "从 Review 摘要中选择一个团队分享候选。"
+  ],
+  "publish": false
+}

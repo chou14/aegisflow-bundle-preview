@@ -35,7 +35,16 @@ for item in \
   "teamops_feishu_commands:bash scripts/acceptance/verify_teamops_feishu_commands.sh" \
   "device_adapters:bash scripts/acceptance/verify_device_adapters.sh" \
   "privacy_boundary:bash scripts/acceptance/verify_privacy_boundary.sh" \
-  "sandbox_policy:bash scripts/acceptance/verify_sandbox_policy.sh"; do
+  "sandbox_policy:bash scripts/acceptance/verify_sandbox_policy.sh" \
+  "feynman_engine:bash scripts/acceptance/verify_feynman_engine.sh" \
+  "public_site_build:bash scripts/acceptance/verify_public_site_build.sh" \
+  "publish_gate:bash scripts/acceptance/verify_publish_gate.sh" \
+  "sensitive_scan:bash scripts/acceptance/verify_sensitive_scan.sh" \
+  "codex_autopilot_queue:bash scripts/acceptance/verify_codex_autopilot_queue.sh" \
+  "codex_autopilot_checkpoint:bash scripts/acceptance/verify_codex_autopilot_checkpoint.sh" \
+  "codex_autopilot_rate_limit:bash scripts/acceptance/verify_codex_autopilot_rate_limit.sh" \
+  "codex_autopilot_feishu:bash scripts/acceptance/verify_codex_autopilot_feishu.sh" \
+  "codex_autopilot_sandbox:bash scripts/acceptance/verify_codex_autopilot_sandbox.sh"; do
   name="${item%%:*}"
   command="${item#*:}"
   if ! run_and_log "$name" bash -lc "$command"; then
@@ -70,6 +79,9 @@ done
     echo "| Device Adapters | PASS | adapter registry and manual normalization passed |"
     echo "| Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |"
     echo "| Sandbox policy | PASS | policy guardrails validated |"
+    echo "| Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |"
+    echo "| Public Site | PASS | publish gate sync, static build and deploy guards passed |"
+    echo "| Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |"
   else
     echo "| Acceptance Suite | FAIL | See failed commands and command log |"
   fi

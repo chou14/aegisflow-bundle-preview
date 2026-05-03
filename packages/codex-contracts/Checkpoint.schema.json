@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aegisflow.dev/contracts/codex/Checkpoint.schema.json",
+  "title": "Checkpoint",
+  "description": "每个 Step 执行后的断点记录。",
+  "type": "object",
+  "required": ["checkpoint_id", "job_id", "step_id", "created_at", "status"],
+  "properties": {
+    "checkpoint_id": { "type": "string" },
+    "job_id": { "type": "string" },
+    "step_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "status": {
+      "type": "string",
+      "enum": ["COMPLETED", "RATE_LIMITED", "FAILED", "TIMEOUT"]
+    },
+    "git_commit": { "type": "string" },
+    "git_diff_file": { "type": "string" },
+    "next_step_prompt": { "type": "string" },
+    "acceptance_passed": {
+      "type": "array",
+      "items": { "type": "boolean" }
+    },
+    "acceptance_commands": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "output_summary": { "type": "string" },
+    "error_summary": { "type": "string" },
+    "handoff_notes": { "type": "string" },
+    "resume_from": {
+      "type": "object",
+      "properties": {
+        "can_resume": { "type": "boolean" },
+        "resume_step_id": { "type": "string" },
+        "estimated_resume_at": { "type": "string", "format": "date-time" },
+        "required_actions": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

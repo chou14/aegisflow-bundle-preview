@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=18
+TOTAL_STEPS=27
 
 run_step() {
   local step_num="$1" label="$2"
@@ -91,6 +91,33 @@ run_step 17 "Privacy Boundary" bash scripts/acceptance/verify_privacy_boundary.s
 
 # Step 18
 run_step 18 "Sandbox Policy" bash scripts/acceptance/verify_sandbox_policy.sh
+
+# Step 19
+run_step 19 "Feynman Publishing Engine" bash scripts/acceptance/verify_feynman_engine.sh
+
+# Step 20
+run_step 20 "Public Site Build" bash scripts/acceptance/verify_public_site_build.sh
+
+# Step 21
+run_step 21 "Publish Gate" bash scripts/acceptance/verify_publish_gate.sh
+
+# Step 22
+run_step 22 "Sensitive Scan" bash scripts/acceptance/verify_sensitive_scan.sh
+
+# Step 23
+run_step 23 "Codex Autopilot Queue" bash scripts/acceptance/verify_codex_autopilot_queue.sh
+
+# Step 24
+run_step 24 "Codex Autopilot Checkpoint" bash scripts/acceptance/verify_codex_autopilot_checkpoint.sh
+
+# Step 25
+run_step 25 "Codex Autopilot Rate Limit" bash scripts/acceptance/verify_codex_autopilot_rate_limit.sh
+
+# Step 26
+run_step 26 "Codex Autopilot Feishu" bash scripts/acceptance/verify_codex_autopilot_feishu.sh
+
+# Step 27
+run_step 27 "Codex Autopilot Sandbox" bash scripts/acceptance/verify_codex_autopilot_sandbox.sh
 
 echo ""
 echo "========================================"

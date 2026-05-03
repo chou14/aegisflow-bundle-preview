@@ -131,3 +131,26 @@ This matrix separates deterministic MVP checks from planned external service che
 | M2 | 手动日志归一化 | 同上 | manual-log 写入 raw event 并生成 normalized event |
 | M3 | 不生成合成数据 | 同上 | adapter metadata `emitsSyntheticData=false` |
 | M4 | 隐私边界 | `bash scripts/acceptance/verify_privacy_boundary.sh` | generated artifacts 默认 `publish:false`，无真实 API key，健康/团队风险用语不过界 |
+
+## N. Feynman Publishing Engine 与公开博客
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| N1 | 输出任务生成 | `bash scripts/acceptance/verify_feynman_engine.sh` | 读取知识卡生成 `knowledge/feynman/tasks/*.json`，包含 `source_refs` 且 `publish:false` |
+| N2 | 费曼草稿生成 | 同上 | `knowledge/feynman/drafts/*.md` 包含 Mermaid、`source_refs`、`publish:false`、`sensitivity: internal` |
+| N3 | 输出债务看板 | 同上 | `knowledge/feynman/output-debt.md` 和 `/api/personal-os/feynman/debt` 可用 |
+| N4 | Feynman 页面 | 同上 | `/personal-os/feynman` 可访问并展示真实 dashboard 数据 |
+| N5 | 飞书命令 | 同上 | `/feynman today`、`/feynman draft`、`/feynman debt` 进入 dry-run 路由并写入 `runtime/feishu-dryrun` |
+| N6 | 敏感扫描 | `bash scripts/acceptance/verify_sensitive_scan.sh` | key-like、团队负面评价、内网细节被阻止，安全内容通过 |
+| N7 | 发布门禁 | `bash scripts/acceptance/verify_publish_gate.sh` | 只有 `publish:true` 且 `sensitivity: public` 且含 `source_refs` 的内容同步到 public-site |
+| N8 | 公开站构建 | `bash scripts/acceptance/verify_public_site_build.sh` | `public-site/content` 同步后构建到 `public-site/dist`，首页/文章/项目/关于页存在 |
+
+## O. Codex Quota-Aware Autopilot
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| O1 | 队列与任务拆分 | `bash scripts/acceptance/verify_codex_autopilot_queue.sh` | `enqueue-task.js` 生成 Job 与 StepSpec，队列按优先级可读取 |
+| O2 | Checkpoint | `bash scripts/acceptance/verify_codex_autopilot_checkpoint.sh` | 每步写入 checkpoint，可按 job 查询和恢复 |
+| O3 | Rate limit 处理 | `bash scripts/acceptance/verify_codex_autopilot_rate_limit.sh` | rate-limit 事件记录下一窗口，不绕过平台限制 |
+| O4 | 飞书报告 | `bash scripts/acceptance/verify_codex_autopilot_feishu.sh` | step/progress/pause/failure dry-run 卡片写入 `runtime/feishu-dryrun` |
+| O5 | Sandbox 边界 | `bash scripts/acceptance/verify_codex_autopilot_sandbox.sh` | 默认 `workspace_write`，禁止敏感路径，不自动 push main |

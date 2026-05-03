@@ -1,0 +1,34 @@
+publishing:
+  default_publish: false
+  require_publish_true: true
+  require_sensitivity_public: true
+  require_source_refs: true
+  require_manual_approval: true
+  require_sensitive_scan_before_sync: true
+
+  allowed_content_types:
+    - feynman_output
+    - engineering_decomposition
+    - product_thinking
+    - public_project_review
+
+  forbidden_content_types:
+    - company_internal
+    - private_chat
+    - private_health
+    - team_negative_signal
+    - customer_private_data
+
+  forbidden_patterns:
+    - api_key
+    - secret
+    - token
+    - password
+    - AKIA
+    - BEGIN_PRIVATE_KEY
+
+  deploy:
+    primary: vps
+    mirror: github_pages
+    require_scan_before_deploy: true
+    require_explicit_confirmation_env: true
