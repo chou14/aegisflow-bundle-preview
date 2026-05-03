@@ -5,7 +5,10 @@ const crypto = require('crypto');
 const { pushFeishuSummary } = require('./push-feishu');
 
 const ROOT = path.resolve(__dirname, '../..');
-const DEFAULT_SOURCES = path.join(__dirname, 'sources.example.json');
+const LOCAL_SOURCES = path.join(__dirname, 'sources.local.json');
+const DEFAULT_SOURCES = fs.existsSync(LOCAL_SOURCES)
+  ? LOCAL_SOURCES
+  : path.join(__dirname, 'sources.example.json');
 const OUTPUT_ROOT = path.join(ROOT, 'knowledge', 'daily-reading');
 const REPO_CARDS_ROOT = path.join(OUTPUT_ROOT, 'repo-cards');
 const FEYNMAN_ROOT = path.join(OUTPUT_ROOT, 'feynman');
@@ -157,6 +160,9 @@ async function collectSource(source, options = {}) {
   if (source.type === 'github') {
     return collectGithub(source, limit);
   }
+  if (source.type === 'trendshift') {
+    return collectTrendshift(source, limit);
+  }
   if (['openai', 'claude', 'rss', 'url'].includes(source.type)) {
     if (!source.url) return [];
     const raw = await fetchText(source.url);
@@ -166,6 +172,41 @@ async function collectSource(source, options = {}) {
     return [normalizeItem({ sourceId: source.id, sourceType: source.type, sourceName: source.name, title, url: source.url, summary: stripHtml(raw), tags: source.tags })];
   }
   return [];
+}
+
+async function collectTrendshift(source, limit) {
+  const url = source.url || 'https://trendshift.io/github-trending-repositories';
+  const raw = await fetchText(url);
+  // trendshift.io 页面结构：repository 卡片包含 h2 标题和链接
+  const items = [];
+  const cardPattern = /<a[^>]*href="(\/repository\/\d+[^"]*)"[^>]*>[\s\S]*?<h2[^>]*>([\s\S]*?)<\/h2>/gi;
+  let match;
+  while ((match = cardPattern.exec(raw)) !== null && items.length < limit) {
+    const repoPath = match[1];
+    const title = stripHtml(match[2]).trim();
+    if (!title) continue;
+    const fullUrl = repoPath.startsWith('http') ? repoPath : `https://trendshift.io${repoPath}`;
+    const descPattern = new RegExp(
+      escapeRegExp(repoPath) + `[\\s\\S]{0,2000}?<p[^>]*>([\\s\\S]*?)<\\/p>`,
+      'i'
+    );
+    const descMatch = raw.match(descPattern);
+    const description = descMatch ? stripHtml(descMatch[1]).trim() : '';
+    items.push(normalizeItem({
+      sourceId: source.id,
+      sourceType: source.type,
+      sourceName: source.name,
+      title,
+      url: fullUrl,
+      summary: description || `${title} — trending on TrendShift`,
+      tags: [...(source.tags || []), 'trending'].filter(Boolean)
+    }));
+  }
+  return items;
+}
+
+function escapeRegExp(string) {
+  return string.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 }
 
 async function collectGithub(source, limit) {
