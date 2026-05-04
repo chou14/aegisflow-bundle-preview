@@ -12,6 +12,8 @@ This matrix separates deterministic MVP checks from planned external service che
 | P1.4 | 调度器闭环可执行 | `POST /api/personal-os/scheduler/run-once` | 返回 `ok=true`，日志写入 `runtime/logs/scheduler/` |
 | P1.5 | 学习目标列表 API | `GET /api/personal-os/learning/summary` | 返回 targets 数组，含 mastery/curriculumDag/lessonCount |
 | P1.6 | 知识库最近页面 API | `GET /api/personal-os/knowledge/recent` | 返回 pages 数组，含 title/path/updatedAt/mermaid |
+| P1.7 | Daily Reading 卡片读取与删除权限 | `bash scripts/acceptance/verify_personal_os_dashboard.sh` | `/api/personal-os/daily-reading` 返回 `canDeleteCards=true`，删除 API 只允许 `knowledge/daily-reading` 下 Markdown 且保护 README |
+| P1.8 | GLM-5.1 客服诊断 Agent | `bash scripts/acceptance/verify_personal_os_dashboard.sh` | `/personal-os/support-agent` 可访问，`/api/personal-os/diagnostics` 返回 docs/files/logs/acceptance 摘要，前端接入 `support-agent/chat` |
 
 ## B. Personal OS Phase 1 — URL Ingest
 
@@ -21,6 +23,9 @@ This matrix separates deterministic MVP checks from planned external service che
 | P2.2 | 采集 API 可用 | 同上 | `POST /api/personal-os/ingest-url` 参数校验返回 "url is required" |
 | P2.3 | 支持 --mode engineering-decomposition | `node scripts/ingest/run-ingest.js --help` | 显示 `--mode` 选项 |
 | P2.4 | GitHub URL 工程拆解 | `node scripts/ingest/run-ingest.js --url https://github.com/... --mode engineering-decomposition` | 生成工程组件、思想、Mermaid DAG、可迁移价值等 |
+| P2.5 | 拆解结果可视化入口与可诊断错误 | `bash scripts/acceptance/verify_ingest.sh` | 前端提供拆解弹窗入口，API 对子进程超时/退出返回明确上下文而非静默 stderr |
+| P2.6 | 拆解参数与异常日志可追溯 | `bash scripts/acceptance/verify_ingest.sh` | server/API/CLI 将 url/mode/profile/timeout/退出码/stdout/stderr 摘要写入 `runtime/logs/personal-os/*.jsonl`，失败响应包含 `diagnosticId` |
+| P2.7 | 拆解中过程预览 | `bash scripts/acceptance/verify_ingest.sh` | 每次拆解生成 `clientTraceId`，前端提供“拆解过程”预览按钮，`/api/personal-os/ingest-trace` 可返回本次采集、模型请求、fallback、写卡片和异常链路日志 |
 
 ## C. Personal OS Phase 1 — Feishu Remote
 

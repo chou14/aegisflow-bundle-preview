@@ -13,6 +13,7 @@ const { TeamOpsEngine, parseFeishuCommand } = require('./packages/teamops');
 const { LearningRoadmapEngine } = require('./packages/learning-roadmap');
 const { FeynmanPublishingEngine } = require('./packages/feynman-publishing');
 const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
+const providerResolver = require('./packages/model-router/provider-resolver');
 const visualizationWorker = require('./apps/worker-visualization');
 
 const app = express();
@@ -27,7 +28,15 @@ const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const CONFIG_DIR = path.join(ROOT, 'config');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'providers.local.json');
 const CONFIG_EXAMPLE_PATH = path.join(CONFIG_DIR, 'providers.example.json');
+const PERSONAL_OS_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
 const DAILY_READING_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
+const SKILLS_REGISTRY_DIR = path.join(ROOT, 'knowledge', 'skills-registry');
+const DAILY_READING_CARD_DIRS = [
+  DAILY_READING_DIR,
+  path.join(DAILY_READING_DIR, 'repo-cards'),
+  path.join(DAILY_READING_DIR, 'ingested'),
+  path.join(DAILY_READING_DIR, 'feynman')
+];
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
 const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
@@ -45,6 +54,7 @@ const runtime = {
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
+fs.mkdirSync(PERSONAL_OS_LOG_DIR, { recursive: true });
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
@@ -69,6 +79,176 @@ function safeJsonParse(raw, fallback) {
   } catch (_) {
     return fallback;
   }
+}
+
+
+function readRegistryJson(name, fallback = []) {
+  try {
+    const filePath = path.join(SKILLS_REGISTRY_DIR, name);
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function loadSkillRegistry() {
+  const approved = readRegistryJson('approved-skills.json', []);
+  const candidates = readRegistryJson('candidate-skills.json', []);
+  const rejected = readRegistryJson('rejected-skills.json', []);
+  return {
+    ok: true,
+    updatedAt: nowIso(),
+    counts: {
+      approved: approved.length,
+      candidates: candidates.length,
+      rejected: rejected.length
+    },
+    approved,
+    candidates,
+    rejected
+  };
+}
+
+function textTail(value, limit = 1600) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+function diagnosticLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `diagnostics-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function ingestLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `ingest-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function normalizeClientTraceId(value) {
+  const clean = String(value || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_.:-]/g, '-')
+    .slice(0, 120);
+  return clean || crypto.randomUUID();
+}
+
+function redactDiagnosticValue(value, depth = 0, keyName = '') {
+  if (depth > 5) return '[truncated-depth]';
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      code: value.code,
+      message: String(value.message || value).slice(0, 800),
+      stack: String(value.stack || '').split('\n').slice(0, 8).join('\n')
+    };
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map((item) => redactDiagnosticValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, child] of Object.entries(value).slice(0, 80)) {
+      if (/(api.?key|authorization|bearer|token|secret|password|webhook|cookie)/i.test(key)) {
+        out[key] = child ? '[redacted]' : '';
+      } else {
+        out[key] = redactDiagnosticValue(child, depth + 1, key);
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'string') {
+    if (/(api.?key|authorization|bearer|token|secret|password|webhook|cookie)/i.test(keyName)) {
+      return value ? '[redacted]' : '';
+    }
+    return value
+      .replace(/(sk-[A-Za-z0-9_-]{8,})/g, 'sk-[redacted]')
+      .replace(/(Bearer\s+)[A-Za-z0-9._-]{12,}/gi, '$1[redacted]')
+      .slice(0, 4000);
+  }
+  return value;
+}
+
+function writePersonalOsDiagnostic(scope, event, details = {}, error = null) {
+  const entry = {
+    id: crypto.randomUUID(),
+    at: nowIso(),
+    scope,
+    event,
+    details: redactDiagnosticValue(details),
+    ...(error ? { error: redactDiagnosticValue(error) } : {})
+  };
+  try {
+    fs.mkdirSync(PERSONAL_OS_LOG_DIR, { recursive: true });
+    fs.appendFileSync(diagnosticLogPath(), `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch (writeError) {
+    console.error('[personal-os.diagnostics] write failed', writeError.message || writeError);
+  }
+  const printable = JSON.stringify({
+    id: entry.id,
+    scope: entry.scope,
+    event: entry.event,
+    details: entry.details,
+    error: entry.error
+  });
+  if (error || /error|fail|timeout/i.test(event)) {
+    console.error(`[personal-os.${scope}] ${event} ${printable}`);
+  } else {
+    console.log(`[personal-os.${scope}] ${event} ${printable}`);
+  }
+  return entry.id;
+}
+
+function requestDiagnostics(req, extra = {}) {
+  return {
+    method: req.method,
+    path: req.path,
+    query: req.query || {},
+    body: req.body || {},
+    contentLength: req.get('content-length') || '',
+    userAgent: req.get('user-agent') || '',
+    ...extra
+  };
+}
+
+function summarizeChildProcess(result) {
+  return {
+    status: result.status,
+    signal: result.signal,
+    errorCode: result.error?.code || result.error?.name || '',
+    errorMessage: result.error ? String(result.error.message || result.error).slice(0, 600) : '',
+    stdoutTail: textTail(result.stdout, 2000),
+    stderrTail: textTail(result.stderr, 2000),
+    parsedStdout: extractJsonFromProcessOutput(result.stdout),
+    parsedStderr: extractJsonFromProcessOutput(result.stderr)
+  };
+}
+
+function spawnNodeWithDiagnostics(label, args, options = {}) {
+  const timeoutMs = Number(options.timeout || options.timeoutMs || 120000);
+  const startedAt = Date.now();
+  const context = options.context || {};
+  const diagnosticId = writePersonalOsDiagnostic('child-process', 'start', {
+    label,
+    command: process.execPath,
+    args,
+    cwd: options.cwd || ROOT,
+    timeoutMs,
+    context
+  });
+  const result = spawnSync(process.execPath, args, {
+    cwd: options.cwd || ROOT,
+    encoding: options.encoding || 'utf8',
+    timeout: timeoutMs,
+    env: options.env || process.env
+  });
+  const durationMs = Date.now() - startedAt;
+  writePersonalOsDiagnostic('child-process', result.error || result.status !== 0 ? 'failed' : 'completed', {
+    diagnosticId,
+    label,
+    durationMs,
+    context,
+    ...summarizeChildProcess(result)
+  }, result.error || null);
+  return { result, diagnosticId, durationMs };
 }
 
 function safeName(input = '') {
@@ -107,7 +287,8 @@ function resolveKnowledgeRoots(roots) {
         absolutePath,
         exists: fs.existsSync(absolutePath)
       };
-    });
+    })
+    .filter((card) => card.status !== 'rejected' && card.analysisMode !== 'fallback_template');
 }
 
 function orderedAgentEntries(config) {
@@ -2358,9 +2539,8 @@ function scheduleRunToClose(sessionId) {
 }
 
 function readDailyReadingCards(limit = 20) {
-  const roots = [DAILY_READING_DIR, path.join(DAILY_READING_DIR, 'repo-cards'), path.join(DAILY_READING_DIR, 'feynman')];
   const files = [];
-  for (const root of roots) {
+  for (const root of DAILY_READING_CARD_DIRS) {
     if (!fs.existsSync(root)) continue;
     for (const name of fs.readdirSync(root)) {
       if (!name.endsWith('.md') || name === 'README.md') continue;
@@ -2385,10 +2565,17 @@ function readDailyReadingCards(limit = 20) {
         sourceName: frontmatter.source_name || '',
         sourceType: frontmatter.source_type || '',
         sourceUrl: frontmatter.source_url || '',
+        status: frontmatter.status || '',
+        analysisMode: frontmatter.analysis_mode || '',
+        analysisQuality: frontmatter.analysis_quality || '',
         path: path.relative(ROOT, absolutePath).replace(/\\/g, '/'),
         updatedAt: stat.mtime.toISOString(),
         excerpt: body.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').slice(0, 420),
-        mermaid
+        mermaid,
+        permissions: {
+          canRead: true,
+          canDelete: true
+        }
       };
     });
 }
@@ -2403,6 +2590,62 @@ function parseSimpleFrontmatter(raw) {
     out[pair[1]] = pair[2].trim().replace(/^"|"$/g, '').replace(/\\"/g, '"');
   }
   return out;
+}
+
+function resolveDailyReadingCardPath(inputPath) {
+  const rawPath = String(inputPath || '').trim();
+  if (!rawPath) {
+    throw new Error('card path is required');
+  }
+  const absolutePath = path.resolve(ROOT, rawPath);
+  const dailyRoot = path.resolve(DAILY_READING_DIR);
+  if (absolutePath !== dailyRoot && !absolutePath.startsWith(`${dailyRoot}${path.sep}`)) {
+    throw new Error('card path is outside knowledge/daily-reading');
+  }
+  if (path.extname(absolutePath).toLowerCase() !== '.md') {
+    throw new Error('only markdown daily-reading cards can be managed');
+  }
+  if (path.basename(absolutePath).toLowerCase() === 'readme.md') {
+    throw new Error('README.md is protected');
+  }
+  if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+    throw new Error('card not found');
+  }
+  return {
+    absolutePath,
+    relativePath: path.relative(ROOT, absolutePath).replace(/\\/g, '/')
+  };
+}
+
+function readDailyReadingCard(inputPath) {
+  const { absolutePath, relativePath } = resolveDailyReadingCardPath(inputPath);
+  const raw = fs.readFileSync(absolutePath, 'utf8');
+  const stat = fs.statSync(absolutePath);
+  const frontmatter = parseSimpleFrontmatter(raw);
+  const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+  const mermaidBlocks = Array.from(body.matchAll(/```mermaid\n([\s\S]*?)```/g))
+    .map((match) => match[1].trim())
+    .filter(Boolean);
+  const title = frontmatter.title || body.match(/^#\s+(.+)$/m)?.[1] || path.basename(absolutePath, '.md');
+  return {
+    ok: true,
+    title,
+    pageType: frontmatter.page_type || 'daily_reading',
+    path: relativePath,
+    updatedAt: stat.mtime.toISOString(),
+    frontmatter,
+    status: frontmatter.status || '',
+    analysisMode: frontmatter.analysis_mode || '',
+    analysisQuality: frontmatter.analysis_quality || '',
+    content: body,
+    excerpt: body.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').slice(0, 800),
+    mermaid: mermaidBlocks[0] || '',
+    mermaidBlocks,
+    permissions: {
+      canRead: true,
+      canDelete: true
+    }
+  };
 }
 
 function dailyReadingStatus() {
@@ -2424,6 +2667,11 @@ function dailyReadingStatus() {
       repoCards: repoCards.length,
       feynman: feynman.length
     },
+    permissions: {
+      canReadCards: true,
+      canDeleteCards: true,
+      deletePolicy: 'knowledge/daily-reading markdown files only; README.md protected'
+    },
     latest: cards.slice(0, 12),
     feishu: {
       outboundEnabled: !!config.feishu?.enabled,
@@ -2439,17 +2687,22 @@ function dailyReadingStatus() {
 function runDailyReadingFromServer({ dryRunFeishu = true } = {}) {
   const args = ['scripts/daily-reading/run-daily-reading.js'];
   if (dryRunFeishu) args.push('--dry-run-feishu');
-  const result = spawnSync(process.execPath, args, {
+  const { result, diagnosticId } = spawnNodeWithDiagnostics('daily-reading', args, {
     cwd: ROOT,
-    encoding: 'utf8',
-    timeout: 120000
+    timeout: 120000,
+    context: { dryRunFeishu }
   });
   if (result.status !== 0) {
-    throw new Error((result.stderr || result.stdout || 'daily reading failed').slice(0, 4000));
+    const message = childProcessFailureMessage(result, 'daily-reading', 120000);
+    const error = new Error(message);
+    error.diagnosticId = diagnosticId;
+    throw error;
   }
   const parsed = safeJsonParse(result.stdout, null);
   if (!parsed) {
-    throw new Error(`daily reading returned non-json output: ${result.stdout.slice(0, 1000)}`);
+    const error = new Error(`daily reading returned non-json output: ${result.stdout.slice(0, 1000)}`);
+    error.diagnosticId = diagnosticId;
+    throw error;
   }
   emit('daily-reading.completed', {
     date: parsed.date,
@@ -2458,6 +2711,47 @@ function runDailyReadingFromServer({ dryRunFeishu = true } = {}) {
     summaryPath: parsed.summaryPath
   });
   return parsed;
+}
+
+function extractJsonFromProcessOutput(output) {
+  const text = String(output || '').trim();
+  if (!text) return null;
+  const direct = safeJsonParse(text, null);
+  if (direct && typeof direct === 'object') return direct;
+  for (let index = text.lastIndexOf('{'); index >= 0; index = text.lastIndexOf('{', index - 1)) {
+    const parsed = safeJsonParse(text.slice(index), null);
+    if (parsed && typeof parsed === 'object') return parsed;
+  }
+  return null;
+}
+
+function childProcessFailureMessage(result, label, timeoutMs) {
+  const parsed = extractJsonFromProcessOutput(result.stdout) || extractJsonFromProcessOutput(result.stderr);
+  if (parsed?.error) {
+    const mode = parsed.analysisMode || parsed.mode ? `\nmode: ${parsed.analysisMode || parsed.mode}` : '';
+    return `${String(parsed.error).slice(0, 3600)}${mode}`;
+  }
+
+  const facts = [];
+  if (result.error) {
+    const code = result.error.code || result.error.name || 'process-error';
+    if (code === 'ETIMEDOUT') {
+      facts.push(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`);
+    } else {
+      facts.push(`${label} failed: ${String(result.error.message || result.error).slice(0, 300)}`);
+    }
+  }
+  if (result.signal) facts.push(`${label} terminated by signal ${result.signal}`);
+  if (result.status !== 0 && result.status !== null) facts.push(`${label} exited with status ${result.status}`);
+  if (parsed) facts.push(`Parsed output: ${JSON.stringify(redactDiagnosticValue(parsed)).slice(0, 1200)}`);
+
+  const lastOutput = [result.stderr, result.stdout]
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+    .slice(-1200);
+  if (lastOutput) facts.push(`Last output:\n${lastOutput}`);
+  return facts.join('\n') || `${label} failed`;
 }
 
 function sanitizeConfig(input) {
@@ -2530,6 +2824,25 @@ app.get('/api/personal-os/daily-reading', (req, res) => {
     ...dailyReadingStatus(),
     cards: readDailyReadingCards(Number(req.query.limit || 20))
   });
+});
+
+app.get('/api/personal-os/daily-reading/card', (req, res) => {
+  try {
+    res.json(readDailyReadingCard(req.query.path));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.delete('/api/personal-os/daily-reading/card', (req, res) => {
+  try {
+    const { absolutePath, relativePath } = resolveDailyReadingCardPath(req.body?.path || req.query.path);
+    fs.unlinkSync(absolutePath);
+    emit('daily-reading.card.deleted', { path: relativePath });
+    res.json({ ok: true, deletedPath: relativePath });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
 });
 
 app.post('/api/personal-os/daily-reading/run', (req, res) => {
@@ -3004,28 +3317,153 @@ app.get('/api/personal-os/engineering-components/:name', (req, res) => {
 /* ---- Personal OS Phase 1: URL 一键拆解 ---- */
 
 app.post('/api/personal-os/ingest-url', (req, res) => {
+  const clientTraceId = normalizeClientTraceId(req.body?.clientTraceId);
   const url = String(req.body?.url || '').trim();
   if (!url) {
-    res.status(400).json({ error: 'url is required' });
+    const diagnosticId = writePersonalOsDiagnostic('ingest-api', 'validation-error', requestDiagnostics(req, {
+      reason: 'url is required',
+      clientTraceId
+    }));
+    res.status(400).json({ error: 'url is required', diagnosticId, clientTraceId });
     return;
   }
   const mode = String(req.body?.mode || 'engineering-decomposition');
+  const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
+  const llmTimeoutMs = Math.max(5000, Math.min(180000, Number(req.body?.llmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 60000)));
+  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 0)));
+  const requestContext = requestDiagnostics(req, { url, mode, profile, llmTimeoutMs, llmMaxRetries, clientTraceId });
+  const requestDiagnosticId = writePersonalOsDiagnostic('ingest-api', 'request-received', requestContext);
   try {
-    const result = spawnSync(process.execPath, [
+    const timeoutMs = 240000;
+    const childArgs = [
       'scripts/ingest/run-ingest.js',
       '--url', url,
-      '--mode', mode
-    ], { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
-    if (result.status !== 0) {
-      throw new Error((result.stderr || result.stdout || 'ingest failed').slice(0, 4000));
+      '--mode', mode,
+      '--profile', profile
+    ];
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('ingest', childArgs, {
+      cwd: ROOT,
+      timeout: timeoutMs,
+      context: { requestDiagnosticId, url, mode, profile, llmTimeoutMs, llmMaxRetries, clientTraceId },
+      env: {
+        ...process.env,
+        AEGISFLOW_INGEST_LLM_TIMEOUT_MS: String(llmTimeoutMs),
+        AEGISFLOW_INGEST_LLM_MAX_RETRIES: String(llmMaxRetries),
+        AEGISFLOW_INGEST_TRACE_ID: clientTraceId,
+        AEGISFLOW_STRICT_NO_FALLBACK: '1',
+        AEGISFLOW_ALLOW_DEV_FALLBACK: '0'
+      }
+    });
+    if (result.error || result.status !== 0) {
+      const parsedFailure = safeJsonParse(result.stdout, {});
+      const error = new Error(parsedFailure.error || childProcessFailureMessage(result, 'ingest', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      error.code = parsedFailure.code || 'INGEST_CHILD_FAILED';
+      error.qualityGate = parsedFailure.qualityGate;
+      throw error;
     }
     const parsed = safeJsonParse(result.stdout, {});
-    emit('personal-os.ingest.completed', { url, mode, outputPath: parsed.outputPath });
-    res.json({ ok: true, ...parsed });
+    if (parsed.ok === false) {
+      const error = new Error(parsed.error || 'ingest failed');
+      error.diagnosticId = diagnosticId;
+      throw error;
+    }
+    const outputPath = parsed.outputPath || parsed.cardPath || parsed.ingestedPath || '';
+    emit('personal-os.ingest.completed', { url, mode, profile, outputPath, diagnosticId, durationMs, clientTraceId });
+    writePersonalOsDiagnostic('ingest-api', 'response-ok', {
+      requestDiagnosticId,
+      diagnosticId,
+      durationMs,
+      url,
+      mode,
+      profile,
+      clientTraceId,
+      outputPath,
+      parsed
+    });
+    res.json({ ok: true, outputPath, diagnosticId, durationMs, profile, ...parsed, clientTraceId });
   } catch (error) {
-    emit('personal-os.ingest.error', { url, error: String(error.message || error) });
-    res.status(400).json({ error: String(error.message || error) });
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('ingest-api', 'response-error', requestContext, error);
+    emit('personal-os.ingest.error', { url, mode, profile, diagnosticId, clientTraceId, error: String(error.message || error) });
+    res.status(error.code === 'DECOMPOSITION_QUALITY_TOO_LOW' ? 422 : 400).json({
+      error: String(error.message || error),
+      code: error.code || 'INGEST_FAILED',
+      diagnosticId,
+      clientTraceId,
+      qualityGate: error.qualityGate || undefined,
+      hint: '点击右下角客服 Agent，查看最近诊断、子进程输出和模型 profile。'
+    });
   }
+});
+
+app.post('/api/personal-os/ingest-local-repo', (req, res) => {
+  const clientTraceId = normalizeClientTraceId(req.body?.clientTraceId);
+  const repoPath = String(req.body?.path || req.body?.repoPath || '').trim();
+  const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
+  const llmTimeoutMs = Math.max(5000, Math.min(180000, Number(req.body?.llmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000)));
+  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 0)));
+  if (!repoPath) {
+    const diagnosticId = writePersonalOsDiagnostic('ingest-local-api', 'validation-error', requestDiagnostics(req, { reason: 'path is required', clientTraceId }));
+    res.status(400).json({ error: 'path is required', diagnosticId, clientTraceId });
+    return;
+  }
+  const requestContext = requestDiagnostics(req, { repoPath, profile, llmTimeoutMs, llmMaxRetries, clientTraceId });
+  const requestDiagnosticId = writePersonalOsDiagnostic('ingest-local-api', 'request-received', requestContext);
+  try {
+    const timeoutMs = 300000;
+    const childArgs = [
+      'scripts/ingest/run-ingest.js',
+      '--repo-path', repoPath,
+      '--mode', 'local-engineering-decomposition',
+      '--profile', profile
+    ];
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('ingest-local', childArgs, {
+      cwd: ROOT,
+      timeout: timeoutMs,
+      context: { requestDiagnosticId, repoPath, profile, clientTraceId },
+      env: {
+        ...process.env,
+        AEGISFLOW_INGEST_LLM_TIMEOUT_MS: String(llmTimeoutMs),
+        AEGISFLOW_INGEST_LLM_MAX_RETRIES: String(llmMaxRetries),
+        AEGISFLOW_INGEST_TRACE_ID: clientTraceId,
+        AEGISFLOW_STRICT_NO_FALLBACK: '1',
+        AEGISFLOW_ALLOW_DEV_FALLBACK: '0'
+      }
+    });
+    if (result.error || result.status !== 0) {
+      const parsedFailure = safeJsonParse(result.stdout, {});
+      const error = new Error(parsedFailure.error || childProcessFailureMessage(result, 'ingest-local', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      error.code = parsedFailure.code || 'INGEST_LOCAL_CHILD_FAILED';
+      error.qualityGate = parsedFailure.qualityGate;
+      throw error;
+    }
+    const parsed = safeJsonParse(result.stdout, {});
+    if (parsed.ok === false) {
+      const error = new Error(parsed.error || 'local repo ingest failed');
+      error.diagnosticId = diagnosticId;
+      error.code = parsed.code || 'INGEST_LOCAL_FAILED';
+      error.qualityGate = parsed.qualityGate;
+      throw error;
+    }
+    const outputPath = parsed.outputPath || parsed.cardPath || '';
+    writePersonalOsDiagnostic('ingest-local-api', 'response-ok', { requestDiagnosticId, diagnosticId, durationMs, repoPath, profile, outputPath, parsed });
+    res.json({ ok: true, outputPath, diagnosticId, durationMs, profile, ...parsed, clientTraceId });
+  } catch (error) {
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('ingest-local-api', 'response-error', requestContext, error);
+    res.status(error.code === 'DECOMPOSITION_QUALITY_TOO_LOW' ? 422 : 400).json({
+      error: String(error.message || error),
+      code: error.code || 'INGEST_LOCAL_FAILED',
+      diagnosticId,
+      clientTraceId,
+      qualityGate: error.qualityGate || undefined,
+      hint: '点击右下角客服 Agent，查看最近诊断和模型 profile。'
+    });
+  }
+});
+
+app.get('/api/personal-os/skills-registry', (_req, res) => {
+  res.json(loadSkillRegistry());
 });
 
 /* ---- Personal OS Phase 1: 学习目标 ---- */
@@ -3110,16 +3548,372 @@ app.get('/api/personal-os/scheduler/status', (_req, res) => {
 
 app.post('/api/personal-os/scheduler/run-once', (_req, res) => {
   try {
-    const result = spawnSync(process.execPath, [
+    const timeoutMs = 180000;
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('scheduler', [
       'scripts/scheduler/run-once.js'
-    ], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+    ], { cwd: ROOT, timeout: timeoutMs, context: { endpoint: '/api/personal-os/scheduler/run-once' } });
     if (result.status !== 0) {
-      throw new Error((result.stderr || result.stdout || 'scheduler run failed').slice(0, 4000));
+      const error = new Error(childProcessFailureMessage(result, 'scheduler', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      throw error;
     }
-    res.json({ ok: true, output: result.stdout.slice(0, 4000) });
+    res.json({ ok: true, diagnosticId, durationMs, output: result.stdout.slice(0, 4000) });
   } catch (error) {
-    res.status(400).json({ error: String(error.message || error) });
+    res.status(400).json({ error: String(error.message || error), diagnosticId: error.diagnosticId || null });
   }
+});
+
+/* ---- Personal OS Phase 1: 诊断客服 Agent ---- */
+
+function safeStat(relativePath) {
+  try {
+    const absolutePath = path.join(ROOT, relativePath);
+    const stat = fs.statSync(absolutePath);
+    return { path: relativePath, size: stat.size, updatedAt: stat.mtime.toISOString() };
+  } catch (_) {
+    return null;
+  }
+}
+
+function readTextTail(relativePath, limit = 4000) {
+  try {
+    const absolutePath = path.join(ROOT, relativePath);
+    if (!absolutePath.startsWith(ROOT)) return '';
+    return fs.readFileSync(absolutePath, 'utf8').slice(-limit);
+  } catch (_) {
+    return '';
+  }
+}
+
+function readJsonlTail(relativePath, limit = 30) {
+  const raw = readTextTail(relativePath, 120000);
+  if (!raw) return [];
+  return raw
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .slice(-limit)
+    .map((line) => safeJsonParse(line, { raw: line.slice(0, 1000) }));
+}
+
+function traceDateKeys() {
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  return Array.from(new Set([today, yesterday].map((date) => date.toISOString().slice(0, 10))));
+}
+
+function readTraceLogEntries(relativePath, limit = 400) {
+  return readJsonlTail(relativePath, limit)
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry) => ({
+      ...entry,
+      sourceLog: relativePath
+    }));
+}
+
+function entryMatchesTrace(entry, traceId) {
+  if (!entry || !traceId) return false;
+  if (entry.traceId === traceId) return true;
+  if (entry.details?.clientTraceId === traceId) return true;
+  if (entry.details?.traceId === traceId) return true;
+  if (entry.details?.context?.clientTraceId === traceId) return true;
+  if (entry.details?.parsedStdout?.clientTraceId === traceId) return true;
+  return JSON.stringify(entry).includes(traceId);
+}
+
+function collectIngestTrace(clientTraceId, limit = 160) {
+  const traceId = normalizeClientTraceId(clientTraceId);
+  const candidates = [];
+  for (const dateKey of traceDateKeys()) {
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    candidates.push(
+      path.relative(ROOT, diagnosticLogPath(date)).replace(/\\/g, '/'),
+      path.relative(ROOT, ingestLogPath(date)).replace(/\\/g, '/')
+    );
+  }
+  const seen = new Set();
+  const entries = candidates
+    .flatMap((relativePath) => readTraceLogEntries(relativePath, Math.max(limit * 4, 200)))
+    .filter((entry) => entryMatchesTrace(entry, traceId))
+    .map((entry) => redactDiagnosticValue(entry))
+    .filter((entry) => {
+      const key = entry.id || `${entry.sourceLog}:${entry.at}:${entry.event}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+    .slice(-limit);
+
+  const terminalEvents = new Set([
+    'validation-error',
+    'response-ok',
+    'response-error',
+    'run-completed',
+    'run-failed',
+    'failed',
+    'completed',
+    'dry-run-completed'
+  ]);
+  const hasTerminalEvent = entries.some((entry) => terminalEvents.has(entry.event));
+  const hasFailure = entries.some((entry) => /error|fail|timeout/i.test(entry.event || '') || entry.error);
+  const latest = entries[entries.length - 1] || null;
+  return {
+    ok: true,
+    clientTraceId: traceId,
+    generatedAt: nowIso(),
+    status: hasTerminalEvent ? (hasFailure ? 'failed-or-fallback' : 'completed') : 'running-or-waiting',
+    complete: hasTerminalEvent,
+    entries,
+    latest,
+    summary: entries.length
+      ? `${entries.length} 条拆解链路日志，最新事件：${latest?.scope || '-'} / ${latest?.event || '-'}。`
+      : '还没有匹配到这次拆解的日志，可能刚开始或服务尚未写入。'
+  };
+}
+
+function listFilesLimited(relativeDir, options = {}) {
+  const {
+    maxFiles = 80,
+    maxDepth = 4,
+    extensions = null,
+    includeDirs = false
+  } = options;
+  const start = path.join(ROOT, relativeDir);
+  if (!fs.existsSync(start)) return [];
+  const results = [];
+  const skip = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage', '.cache']);
+  function walk(dir, depth) {
+    if (results.length >= maxFiles || depth > maxDepth) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (_) {
+      return;
+    }
+    for (const entry of entries) {
+      if (results.length >= maxFiles) return;
+      if (skip.has(entry.name)) continue;
+      const absolutePath = path.join(dir, entry.name);
+      const relativePath = path.relative(ROOT, absolutePath).replace(/\\/g, '/');
+      if (entry.isDirectory()) {
+        if (includeDirs) {
+          const stat = safeStat(relativePath);
+          if (stat) results.push({ ...stat, type: 'dir' });
+        }
+        walk(absolutePath, depth + 1);
+      } else if (!extensions || extensions.some((ext) => entry.name.endsWith(ext))) {
+        const stat = safeStat(relativePath);
+        if (stat) results.push({ ...stat, type: 'file' });
+      }
+    }
+  }
+  walk(start, 0);
+  return results.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, maxFiles);
+}
+
+function latestFilesIn(relativeDir, maxFiles = 12) {
+  return listFilesLimited(relativeDir, {
+    maxFiles: Math.max(maxFiles * 4, 40),
+    maxDepth: 6,
+    extensions: ['.log', '.json', '.jsonl', '.txt', '.md']
+  }).slice(0, maxFiles);
+}
+
+function modelProfilesSummary() {
+  const config = providerResolver.loadProviderConfig();
+  const profiles = Object.entries(config?.agentProfiles || {}).map(([profile, value]) => ({
+    profile,
+    enabled: value?.enabled !== false,
+    modelMode: value?.modelMode || 'openai-compatible',
+    baseUrl: value?.baseUrl || '',
+    model: value?.model || '',
+    hasKey: !!String(value?.apiKey || '').trim()
+  }));
+  const supportProvider = providerResolver.resolveProfile(config, 'glm-5.1') || null;
+  return {
+    supportAgentProfile: supportProvider ? {
+      profile: supportProvider.profileKey,
+      baseUrl: supportProvider.baseUrl,
+      model: supportProvider.model,
+      hasKey: supportProvider.hasKey
+    } : null,
+    profiles
+  };
+}
+
+function latestAcceptanceSummary() {
+  const report = safeStat('artifacts/acceptance/acceptance-report.md');
+  const commandLog = safeStat('artifacts/acceptance/acceptance-commands.log');
+  const reportTail = readTextTail('artifacts/acceptance/acceptance-report.md', 6000);
+  const overall = (reportTail.match(/Overall Result:\s*(\w+)/) || [])[1] || 'unknown';
+  const failedCommands = reportTail.includes('None.') ? [] : reportTail.split('## Failed Commands')[1]?.split('## ')[0]?.trim().split(/\r?\n/).filter(Boolean).slice(0, 8) || [];
+  return { overall, report, commandLog, failedCommands };
+}
+
+function collectPersonalOsDiagnostics(limit = 40) {
+  const diagnosticsRel = path.relative(ROOT, diagnosticLogPath()).replace(/\\/g, '/');
+  const entries = readJsonlTail(diagnosticsRel, limit);
+  const recentErrors = entries.filter((entry) => /error|fail|timeout/i.test(entry.event || '') || entry.error).slice(-12).reverse();
+  const latestIngest = [...entries].reverse().find((entry) => entry.scope === 'ingest-api' || entry.details?.label === 'ingest') || null;
+  const docs = listFilesLimited('docs', { maxFiles: 80, maxDepth: 5, extensions: ['.md'] });
+  const projectFiles = [
+    ...listFilesLimited('public', { maxFiles: 24, maxDepth: 3, extensions: ['.html', '.js', '.css'] }),
+    ...listFilesLimited('scripts', { maxFiles: 32, maxDepth: 4, extensions: ['.js', '.sh'] }),
+    ...listFilesLimited('packages', { maxFiles: 32, maxDepth: 4, extensions: ['.js', '.json', '.md'] })
+  ].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 80);
+  const logs = [
+    ...latestFilesIn('runtime/logs', 18),
+    ...latestFilesIn('runtime/errors', 12),
+    ...latestFilesIn('artifacts/acceptance', 18)
+  ].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 36);
+  const acceptance = latestAcceptanceSummary();
+  const models = modelProfilesSummary();
+  const status = acceptance.overall === 'FAIL'
+    ? 'needs-attention'
+    : recentErrors.length
+      ? 'ready-with-warnings'
+      : 'ready';
+  const summary = [
+    acceptance.overall === 'PASS' ? '最近验收报告为 PASS。' : `最近验收报告状态：${acceptance.overall}。`,
+    recentErrors.length ? `最近诊断日志有 ${recentErrors.length} 条错误/失败事件。` : '最近诊断日志没有失败事件。',
+    latestIngest ? `最近拆解事件：${latestIngest.event}。` : '还没有可追溯的拆解诊断事件。',
+    models.supportAgentProfile ? `客服 Agent 使用 ${models.supportAgentProfile.model} profile=${models.supportAgentProfile.profile}。` : '没有找到 glm-5.1 客服 profile，将使用本地总结。'
+  ].join(' ');
+  return {
+    ok: true,
+    generatedAt: nowIso(),
+    root: ROOT,
+    status,
+    summary,
+    diagnosticsLog: diagnosticsRel,
+    diagnostics: {
+      entries,
+      recentErrors,
+      latestIngest
+    },
+    files: {
+      docs,
+      projectFiles,
+      logs
+    },
+    acceptance,
+    scheduler: schedulerStatus(),
+    models
+  };
+}
+
+function compactDiagnosticsForPrompt(snapshot) {
+  return JSON.stringify(redactDiagnosticValue({
+    generatedAt: snapshot.generatedAt,
+    status: snapshot.status,
+    summary: snapshot.summary,
+    latestIngest: snapshot.diagnostics.latestIngest,
+    recentErrors: snapshot.diagnostics.recentErrors.slice(0, 5),
+    acceptance: snapshot.acceptance,
+    scheduler: snapshot.scheduler,
+    docs: snapshot.files.docs.slice(0, 20).map((item) => item.path),
+    logs: snapshot.files.logs.slice(0, 16),
+    models: snapshot.models.supportAgentProfile
+  }), null, 2).slice(0, 9000);
+}
+
+function fallbackSupportReply(message, snapshot) {
+  const wantsUsage = /怎么用|如何用|使用|上手|开始/.test(message);
+  const wantsIngest = /拆解|ingest|url|github|失败/.test(message);
+  const lines = [];
+  lines.push(`我刚看了本地诊断：${snapshot.summary}`);
+  if (wantsUsage || !message.trim()) {
+    lines.push('建议使用顺序：1. 运行 `npm start`；2. 打开 `/personal-os`；3. 在 URL 一键拆解里粘贴 GitHub 仓库，profile 选 `glm-5.1`；4. 生成后点“查看拆解”；5. 卡住时打开 `/personal-os/support-agent` 点“刷新诊断”。');
+  }
+  if (wantsIngest || snapshot.diagnostics.latestIngest) {
+    const latest = snapshot.diagnostics.latestIngest;
+    lines.push(latest
+      ? `最近拆解事件是 ${latest.event || 'unknown'}，诊断日志在 ${snapshot.diagnosticsLog}。如果页面只显示失败，先查这一条的 diagnosticId、stderrTail、analysisMode 和 profile。`
+      : '当前还没有拆解诊断事件。先用 OpenViking 或一个公开 GitHub 仓库跑一次，系统会把参数和子进程输出写入诊断日志。');
+  }
+  if (snapshot.diagnostics.recentErrors.length) {
+    const top = snapshot.diagnostics.recentErrors[0];
+    lines.push(`最近错误：${top.scope || 'unknown'} / ${top.event || 'unknown'}，时间 ${top.at || '-'}。`);
+  }
+  return lines.join('\n\n');
+}
+
+async function callSupportAgent(message, snapshot) {
+  const config = providerResolver.loadProviderConfig();
+  const provider = providerResolver.resolveProfile(config, 'glm-5.1');
+  if (!provider?.hasKey) {
+    return { mode: 'local-diagnostics', model: 'local-summary', reply: fallbackSupportReply(message, snapshot) };
+  }
+  const systemPrompt = [
+    '你是 AegisFlow Personal OS 的客服诊断 agent。',
+    '你可以读取项目文件索引、docs 索引、错误日志摘要和验收报告摘要，但不能泄露 API key/token/secret。',
+    '回答要直接告诉用户现在怎么用、卡在哪里、下一步按哪个按钮或跑哪个命令。',
+    '如果证据不足，要明确说还缺哪条日志或命令。'
+  ].join('\n');
+  const userPrompt = [
+    `用户问题：${message || '请总结当前系统状态和使用方式。'}`,
+    '',
+    '本地诊断快照：',
+    compactDiagnosticsForPrompt(snapshot)
+  ].join('\n');
+  try {
+    const result = await providerResolver.callLLM(provider, systemPrompt, userPrompt, {
+      maxRetries: 0,
+      requestTimeoutMs: 30000,
+      temperature: 0.2,
+      emit: (event, data) => writePersonalOsDiagnostic('support-agent.llm', event, {
+        model: provider.model,
+        baseUrl: provider.baseUrl,
+        ...data
+      })
+    });
+    return { mode: 'llm', model: provider.model, profile: provider.profileKey, reply: result.content };
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('support-agent.llm', 'failed', {
+      model: provider.model,
+      profile: provider.profileKey,
+      baseUrl: provider.baseUrl
+    }, error);
+    return {
+      mode: 'local-diagnostics',
+      model: provider.model,
+      profile: provider.profileKey,
+      diagnosticId,
+      reply: `${fallbackSupportReply(message, snapshot)}\n\nGLM-5.1 调用失败，已切换为本地诊断总结。diagnosticId: ${diagnosticId}`
+    };
+  }
+}
+
+app.get('/api/personal-os/diagnostics', (req, res) => {
+  const limit = Math.max(5, Math.min(120, Number(req.query.limit || 40)));
+  const snapshot = collectPersonalOsDiagnostics(limit);
+  res.json(snapshot);
+});
+
+app.get('/api/personal-os/ingest-trace', (req, res) => {
+  const clientTraceId = String(req.query.clientTraceId || req.query.traceId || '').trim();
+  if (!clientTraceId) {
+    res.status(400).json({ error: 'clientTraceId is required' });
+    return;
+  }
+  const limit = Math.max(10, Math.min(240, Number(req.query.limit || 160)));
+  res.json(collectIngestTrace(clientTraceId, limit));
+});
+
+app.post('/api/personal-os/support-agent/chat', async (req, res) => {
+  const message = String(req.body?.message || '').slice(0, 2000);
+  const snapshot = collectPersonalOsDiagnostics(40);
+  const requestDiagnosticId = writePersonalOsDiagnostic('support-agent', 'chat-request', requestDiagnostics(req, {
+    messageLength: message.length
+  }));
+  const result = await callSupportAgent(message, snapshot);
+  writePersonalOsDiagnostic('support-agent', 'chat-response', {
+    requestDiagnosticId,
+    mode: result.mode,
+    model: result.model,
+    profile: result.profile || ''
+  });
+  res.json({ ok: true, requestDiagnosticId, ...result });
 });
 
 /* ---- Personal OS Phase 1: 增强看板 ---- */
@@ -3590,6 +4384,7 @@ app.get([
   '/personal-os/components',
   '/personal-os/factory',
   '/personal-os/feishu',
+  '/personal-os/support-agent',
   '/personal-os/visualization',
   '/personal-os/visualization/render',
   '/personal-os/visualization/artifacts',

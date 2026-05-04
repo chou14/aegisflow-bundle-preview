@@ -27,6 +27,7 @@ function routeName() {
   if (route.includes('/team')) return 'teamops';
   if (route.endsWith('/components')) return 'components';
   if (route.endsWith('/feishu')) return 'feishu';
+  if (route.includes('/support-agent')) return 'support-agent';
   if (route.includes('/visualization')) return 'visualization';
   return 'overview';
 }
@@ -35,9 +36,39 @@ async function fetchJson(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text.slice(0, 300));
+    let message = text;
+    try {
+      const parsed = JSON.parse(text);
+      message = [parsed.code, parsed.error || parsed.message || text].filter(Boolean).join('：');
+    } catch (_) {
+      message = text;
+    }
+    throw new Error(String(message).slice(0, 800));
   }
   return response.json();
+}
+
+const supportAgentState = {
+  diagnostics: null,
+  messages: [],
+  drawerOpen: false
+};
+
+const ingestTraceState = {
+  traceId: '',
+  pollTimer: null,
+  lastData: null
+};
+
+function createIngestTraceId() {
+  const random = window.crypto?.randomUUID
+    ? window.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `ingest-${random}`;
+}
+
+function ingestTraceButtonHtml(traceId) {
+  return `<button class="ghost-btn compact-btn" type="button" data-action="view-ingest-trace" data-trace-id="${posEscape(traceId)}">拆解过程</button>`;
 }
 
 /* ---- 概览卡片 ---- */
@@ -77,7 +108,13 @@ function renderCards(cards) {
   container.innerHTML = filtered.length
     ? filtered.map((card) => `
       <article class="pos-reading-card">
-        <div class="minor-title">${posEscape(card.date || card.sourceType || 'daily-reading')}</div>
+        <div class="dock-title-row">
+          <div class="minor-title">${posEscape(card.date || card.sourceType || 'daily-reading')}</div>
+          <div class="pos-card-actions">
+            <button class="ghost-btn compact-btn" type="button" data-action="view-daily-card" data-card-path="${posEscape(card.path)}">查看</button>
+            ${card.permissions?.canDelete !== false ? `<button class="danger-btn compact-btn" type="button" data-action="delete-daily-card" data-card-path="${posEscape(card.path)}" data-card-title="${posEscape(card.title)}">删除</button>` : ''}
+          </div>
+        </div>
         <h2>${posEscape(card.title)}</h2>
         <p>${posEscape(card.excerpt || '暂无摘要')}</p>
         ${card.mermaid ? `<pre class="pos-mermaid">${posEscape(card.mermaid)}</pre>` : ''}
@@ -85,6 +122,83 @@ function renderCards(cards) {
       </article>
     `).join('')
     : '<div class="field-hint">还没有 Daily Reading 卡片。点击“运行每日阅读”生成第一批。</div>';
+}
+
+async function renderMermaidBlocks(blocks, prefix) {
+  if (!Array.isArray(blocks)) return;
+  for (let index = 0; index < blocks.length; index += 1) {
+    const source = blocks[index];
+    const target = posQs(`${prefix}-${index}`);
+    if (!target || !source) continue;
+    if (!window.mermaid) {
+      target.innerHTML = `<pre class="pos-mermaid">${posEscape(source)}</pre>`;
+      continue;
+    }
+    try {
+      const { svg } = await mermaid.render(`${prefix}-svg-${Date.now()}-${index}`, source);
+      target.innerHTML = svg;
+    } catch (_) {
+      target.innerHTML = `<pre class="pos-mermaid">${posEscape(source)}</pre>`;
+    }
+  }
+}
+
+async function showDailyCard(cardPath) {
+  const card = await fetchJson(`/api/personal-os/daily-reading/card?path=${encodeURIComponent(cardPath)}`);
+  const existing = document.querySelector('.pos-modal-overlay');
+  if (existing) existing.remove();
+
+  const blocks = card.mermaidBlocks || (card.mermaid ? [card.mermaid] : []);
+  const overlay = document.createElement('div');
+  overlay.className = 'pos-modal-overlay';
+  overlay.innerHTML = `
+    <div class="pos-modal-dialog" role="dialog" aria-modal="true" aria-label="Daily Reading 卡片">
+      <div class="pos-modal-head">
+        <div>
+          <div class="minor-title">${posEscape(card.pageType || 'daily-reading')}</div>
+          <h2>${posEscape(card.title)}</h2>
+          <div class="field-hint">${posEscape(card.path)} · ${posEscape(new Date(card.updatedAt).toLocaleString('zh-CN'))}</div>
+        </div>
+        <div class="pos-card-actions">
+          ${card.permissions?.canDelete ? `<button class="danger-btn compact-btn" type="button" data-action="delete-daily-card" data-card-path="${posEscape(card.path)}" data-card-title="${posEscape(card.title)}">删除</button>` : ''}
+          <button class="ghost-btn compact-btn" type="button" data-action="close-pos-modal">关闭</button>
+        </div>
+      </div>
+      <div class="pos-modal-body">
+        ${blocks.length ? `
+          <div class="dock-title">可视化拆解</div>
+          <div class="pos-diagram-stack">
+            ${blocks.map((_, index) => `<div class="mermaid-render-container pos-diagram-box" id="pos-card-diagram-${index}">渲染中…</div>`).join('')}
+          </div>
+        ` : ''}
+        <div class="dock-title">正文</div>
+        <pre class="pos-card-markdown">${posEscape(card.content || card.excerpt || '')}</pre>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  await renderMermaidBlocks(blocks, 'pos-card-diagram');
+}
+
+async function deleteDailyCard(cardPath, title, sourceButton) {
+  const label = title || cardPath;
+  if (!window.confirm(`确认删除这张 Daily Reading 卡片？\n${label}`)) return;
+  if (sourceButton) sourceButton.disabled = true;
+  try {
+    await fetchJson('/api/personal-os/daily-reading/card', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: cardPath })
+    });
+    const modal = document.querySelector('.pos-modal-overlay');
+    if (modal) modal.remove();
+    posQs('pos-run-status').textContent = `已删除：${cardPath}`;
+    await refreshDashboard();
+  } catch (error) {
+    posQs('pos-run-status').textContent = `删除失败：${String(error.message || error).slice(0, 240)}`;
+  } finally {
+    if (sourceButton) sourceButton.disabled = false;
+  }
 }
 
 /* ---- 飞书状态 ---- */
@@ -146,6 +260,33 @@ function renderLearningRoadmap(roadmap) {
     `<div class="mini-row"><span>Skills</span><strong>${(roadmap?.skills || []).length}</strong></div>`,
     `<div class="mini-row"><span>Tutor Agents</span><strong>${(roadmap?.agents || []).length}</strong></div>`
   ].join('');
+}
+
+
+async function renderSkillRegistry() {
+  const container = posQs('skills-registry-status');
+  if (!container) return;
+  try {
+    const data = await fetchJson('/api/personal-os/skills-registry');
+    const approved = data.approved || [];
+    const candidates = data.candidates || [];
+    const rejected = data.rejected || [];
+    container.innerHTML = `
+      <div class="mini-row"><span>已批准</span><strong>${approved.length}</strong></div>
+      <div class="mini-row"><span>候选</span><strong>${candidates.length}</strong></div>
+      <div class="mini-row"><span>拒绝</span><strong>${rejected.length}</strong></div>
+      <div class="field-hint">外部 skill 先登记、审查、分层；不自动下载、不自动执行。</div>
+      ${approved.slice(0, 6).map((item) => `
+        <div class="pos-reading-card">
+          <div class="dock-title-row"><strong>${posEscape(item.name)}</strong><span class="status-chip consensus">${posEscape(item.priority || 'P?')}</span></div>
+          <p>${posEscape(item.why || '')}</p>
+          <div class="field-hint">${posEscape(item.integrationMode || '')}${item.sourceRow ? ` · Excel row ${posEscape(item.sourceRow)}` : ''}</div>
+        </div>
+      `).join('')}
+    `;
+  } catch (error) {
+    container.innerHTML = `<div class="field-hint">Skills Registry 读取失败：${posEscape(String(error.message || error).slice(0, 240))}</div>`;
+  }
 }
 
 function renderTeamOps(teamOps) {
@@ -349,10 +490,159 @@ async function renderVisualizationSample() {
   }
 }
 
+/* ---- 客服诊断 Agent ---- */
+
+function supportStatusClass(status) {
+  if (status === 'ready') return 'consensus';
+  if (status === 'needs-attention') return 'awaiting-human';
+  return 'running';
+}
+
+function addSupportMessage(role, text, meta = '') {
+  supportAgentState.messages.push({ role, text, meta, at: new Date().toISOString() });
+  supportAgentState.messages = supportAgentState.messages.slice(-20);
+  renderSupportChat();
+}
+
+function renderSupportChat() {
+  const container = posQs('support-agent-chat');
+  if (!container) return;
+  container.innerHTML = supportAgentState.messages.length
+    ? supportAgentState.messages.map((msg) => `
+      <div class="support-message ${msg.role === 'user' ? 'from-user' : 'from-agent'}">
+        <div>${posEscape(msg.text)}</div>
+        ${msg.meta ? `<span>${posEscape(msg.meta)}</span>` : ''}
+      </div>
+    `).join('')
+    : '<div class="field-hint">点“刷新诊断”先看系统状态。</div>';
+  container.scrollTop = container.scrollHeight;
+}
+
+function localUsageGuide(data) {
+  const statusText = data?.summary || '诊断数据还没有加载。';
+  return [
+    statusText,
+    '上手路径：运行 npm start，打开 /personal-os，粘贴 GitHub URL，模型 profile 选 glm-5.1，点“拆解”，完成后点“查看拆解”。',
+    '如果失败：打开这个客服页，点“排查拆解”，复制 diagnosticId 或查看 runtime/logs/personal-os 下的最新 jsonl。'
+  ].join('\n\n');
+}
+
+function renderSupportDiagnostics(data) {
+  const panel = posQs('support-agent-diagnostics');
+  if (!panel) return;
+  const logs = data?.files?.logs || [];
+  const latestIngest = data?.diagnostics?.latestIngest;
+  const errors = data?.diagnostics?.recentErrors || [];
+  const docs = data?.files?.docs || [];
+  const model = data?.models?.supportAgentProfile;
+  posQs('support-agent-mood').textContent = data?.status === 'needs-attention' ? '需要处理' : '状态清醒';
+  posQs('support-agent-model').textContent = model ? `${model.model} · ${model.hasKey ? 'key ready' : 'no key'}` : 'local fallback';
+  panel.innerHTML = [
+    `<div class="support-diagnostic-cell"><span>状态</span><strong class="status-chip ${supportStatusClass(data?.status)}">${posEscape(data?.status || 'unknown')}</strong></div>`,
+    `<div class="support-diagnostic-cell"><span>Docs</span><strong>${docs.length}</strong></div>`,
+    `<div class="support-diagnostic-cell"><span>日志</span><strong>${logs.length}</strong></div>`,
+    `<div class="support-diagnostic-cell"><span>错误</span><strong>${errors.length}</strong></div>`,
+    `<div class="support-diagnostic-cell wide"><span>最近拆解</span><strong>${posEscape(latestIngest ? `${latestIngest.event || '-'} · ${latestIngest.at || ''}` : '暂无')}</strong></div>`,
+    `<div class="support-diagnostic-cell wide"><span>验收</span><strong>${posEscape(data?.acceptance?.overall || 'unknown')}</strong></div>`,
+    `<div class="support-diagnostic-cell wide"><span>诊断日志</span><strong>${posEscape(data?.diagnosticsLog || '-')}</strong></div>`
+  ].join('');
+}
+
+async function refreshSupportAgent({ announce = true } = {}) {
+  const mascot = posQs('support-agent-mascot');
+  if (mascot) mascot.classList.add('thinking');
+  try {
+    const data = await fetchJson('/api/personal-os/diagnostics?limit=60');
+    supportAgentState.diagnostics = data;
+    renderSupportDiagnostics(data);
+    if (announce) addSupportMessage('agent', data.summary || '诊断已刷新。', 'local diagnostics');
+  } catch (error) {
+    addSupportMessage('agent', `诊断读取失败：${String(error.message || error).slice(0, 500)}`, 'error');
+  } finally {
+    if (mascot) mascot.classList.remove('thinking');
+  }
+}
+
+async function askSupportAgent(message) {
+  const clean = String(message || '').trim();
+  if (!clean) return;
+  addSupportMessage('user', clean);
+  const mascot = posQs('support-agent-mascot');
+  if (mascot) mascot.classList.add('thinking');
+  try {
+    const result = await fetchJson('/api/personal-os/support-agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: clean })
+    });
+    addSupportMessage('agent', result.reply || '没有返回内容。', `${result.model || 'local'} · ${result.mode || 'unknown'}`);
+  } catch (error) {
+    addSupportMessage('agent', `客服 Agent 失败：${String(error.message || error).slice(0, 600)}`, 'error');
+  } finally {
+    if (mascot) mascot.classList.remove('thinking');
+  }
+}
+
+
+function setSupportDrawer(open, { announce = false } = {}) {
+  supportAgentState.drawerOpen = !!open;
+  const panel = posQs('support-agent-panel');
+  const floatBtn = posQs('support-agent-float');
+  if (panel) {
+    panel.classList.toggle('is-open', supportAgentState.drawerOpen);
+    panel.setAttribute('aria-hidden', supportAgentState.drawerOpen ? 'false' : 'true');
+  }
+  if (floatBtn) floatBtn.classList.toggle('is-open', supportAgentState.drawerOpen);
+  if (supportAgentState.drawerOpen && !supportAgentState.diagnostics) {
+    refreshSupportAgent({ announce }).catch(() => {});
+  }
+}
+
+function toggleSupportDrawer() {
+  setSupportDrawer(!supportAgentState.drawerOpen, { announce: true });
+}
+
+const ROUTE_PANEL_MAP = {
+  overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
+  'daily-reading': ['daily-reading-panel', 'recent-kb-panel'],
+  knowledge: ['knowledge-stats-panel', 'recent-kb-panel', 'daily-reading-panel'],
+  learning: ['learning-panel', 'learning-roadmap-panel', 'skills-registry-panel'],
+  'product-loop': ['product-loop-panel', 'scheduler-panel'],
+  feynman: ['feynman-panel', 'daily-reading-panel'],
+  publishing: ['feynman-panel', 'recent-kb-panel'],
+  'learning-roadmap': ['learning-roadmap-panel', 'learning-panel', 'skills-registry-panel'],
+  teamops: ['teamops-panel', 'scheduler-panel'],
+  components: ['components-panel', 'daily-reading-panel', 'skills-registry-panel'],
+  feishu: ['feishu-panel', 'teamops-panel', 'scheduler-panel'],
+  'support-agent': ['daily-reading-panel', 'components-panel', 'feishu-panel', 'scheduler-panel'],
+  visualization: ['visualization-panel', 'daily-reading-panel']
+};
+
+function configureVisiblePanels(route) {
+  const allPanelIds = Object.values(ROUTE_PANEL_MAP).flat();
+  const visible = new Set(ROUTE_PANEL_MAP[route] || ROUTE_PANEL_MAP.overview);
+  for (const id of new Set(allPanelIds)) {
+    const panel = posQs(id);
+    if (!panel) continue;
+    panel.style.display = visible.has(id) ? '' : 'none';
+  }
+}
+
+function configureRoutePanels(route) {
+  const grid = posQs('main-dashboard-grid');
+  const ingestBand = posQs('ingest-band');
+  const ingestVisibleRoutes = new Set(['overview', 'daily-reading', 'knowledge', 'components']);
+  if (grid) grid.style.display = 'grid';
+  if (ingestBand) ingestBand.style.display = ingestVisibleRoutes.has(route) ? 'block' : 'none';
+  configureVisiblePanels(route);
+  if (route === 'support-agent') setSupportDrawer(true, { announce: !supportAgentState.diagnostics });
+}
+
 /* ---- 主刷新 ---- */
 
 async function refreshDashboard() {
   const route = routeName();
+  configureRoutePanels(route);
   try {
     const data = await fetchJson('/api/personal-os/dashboard');
     renderOverview(data);
@@ -366,14 +656,12 @@ async function refreshDashboard() {
     renderComponents(data.engineeringComponents || {});
     renderScheduler(data.scheduler || {});
     renderKnowledgeStats(data.knowledgeBase || {});
+    await renderSkillRegistry();
     await renderRecentKnowledge();
 
     // 可视化页面
     if (route === 'visualization') {
       await renderVisualization();
-    } else {
-      const visPanel = posQs('visualization-panel');
-      if (visPanel) visPanel.style.display = 'none';
     }
 
     posQs('pos-run-status').textContent = `${route === 'overview' ? '总览' : route} · 最新刷新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
@@ -424,11 +712,130 @@ async function runSchedulerOnce() {
   }
 }
 
+/* ---- 拆解过程预览 ---- */
+
+function stopIngestTracePolling() {
+  if (ingestTraceState.pollTimer) {
+    window.clearTimeout(ingestTraceState.pollTimer);
+    ingestTraceState.pollTimer = null;
+  }
+}
+
+function traceStatusClass(status) {
+  if (status === 'completed') return 'consensus';
+  if (status === 'failed-or-fallback') return 'awaiting-human';
+  return 'running';
+}
+
+function traceEventClass(entry) {
+  if (/error|fail|timeout/i.test(entry?.event || '') || entry?.error) return 'awaiting-human';
+  if (/completed|response-ok|written|resolved/i.test(entry?.event || '')) return 'consensus';
+  return 'running';
+}
+
+function compactTracePayload(entry) {
+  const payload = {
+    details: entry?.details || {},
+    error: entry?.error || null,
+    sourceLog: entry?.sourceLog || ''
+  };
+  const raw = JSON.stringify(payload, null, 2);
+  return raw.length > 1800 ? `${raw.slice(0, 1800)}\n...` : raw;
+}
+
+function renderIngestTraceModal(data) {
+  ingestTraceState.lastData = data;
+  let overlay = document.querySelector('.ingest-trace-modal');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.className = 'pos-modal-overlay ingest-trace-modal';
+    document.body.appendChild(overlay);
+  }
+  const entries = data?.entries || [];
+  overlay.innerHTML = `
+    <div class="pos-modal-dialog ingest-trace-dialog" role="dialog" aria-modal="true" aria-label="拆解过程日志">
+      <div class="pos-modal-head">
+        <div>
+          <div class="minor-title">Ingest Trace</div>
+          <h2>拆解过程</h2>
+          <div class="field-hint">${posEscape(data?.clientTraceId || ingestTraceState.traceId || '-')}</div>
+        </div>
+        <div class="pos-card-actions">
+          <span class="status-chip ${traceStatusClass(data?.status)}">${posEscape(data?.status || 'loading')}</span>
+          <button class="ghost-btn compact-btn" type="button" data-action="refresh-ingest-trace" data-trace-id="${posEscape(data?.clientTraceId || ingestTraceState.traceId || '')}">刷新</button>
+          <button class="ghost-btn compact-btn" type="button" data-action="close-pos-modal">关闭</button>
+        </div>
+      </div>
+      <div class="pos-modal-body">
+        <div class="ingest-trace-summary">${posEscape(data?.summary || '正在读取拆解链路日志…')}</div>
+        <div class="ingest-trace-list">
+          ${entries.length ? entries.map((entry, index) => `
+            <article class="ingest-trace-item">
+              <div class="ingest-trace-line">
+                <span class="ingest-trace-index">${index + 1}</span>
+                <span class="status-chip ${traceEventClass(entry)}">${posEscape(entry.event || '-')}</span>
+                <strong>${posEscape(entry.scope || '-')}</strong>
+                <time>${posEscape(entry.at ? new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false }) : '-')}</time>
+              </div>
+              <pre>${posEscape(compactTracePayload(entry))}</pre>
+            </article>
+          `).join('') : '<div class="field-hint">日志写入中，稍等一两秒再刷新。</div>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function loadIngestTrace(traceId, { poll = false } = {}) {
+  const cleanTraceId = String(traceId || '').trim();
+  if (!cleanTraceId) return null;
+  ingestTraceState.traceId = cleanTraceId;
+  try {
+    const data = await fetchJson(`/api/personal-os/ingest-trace?clientTraceId=${encodeURIComponent(cleanTraceId)}&limit=180`);
+    renderIngestTraceModal(data);
+    if (poll && !data.complete) {
+      stopIngestTracePolling();
+      ingestTraceState.pollTimer = window.setTimeout(() => {
+        loadIngestTrace(cleanTraceId, { poll: true });
+      }, 1400);
+    } else if (data.complete) {
+      stopIngestTracePolling();
+    }
+    return data;
+  } catch (error) {
+    renderIngestTraceModal({
+      ok: false,
+      clientTraceId: cleanTraceId,
+      status: 'failed-or-fallback',
+      complete: true,
+      summary: `拆解过程读取失败：${String(error.message || error).slice(0, 500)}`,
+      entries: []
+    });
+    stopIngestTracePolling();
+    return null;
+  }
+}
+
+function openIngestTracePreview(traceId) {
+  stopIngestTracePolling();
+  ingestTraceState.traceId = String(traceId || '').trim();
+  renderIngestTraceModal({
+    ok: true,
+    clientTraceId: ingestTraceState.traceId,
+    status: 'running-or-waiting',
+    complete: false,
+    summary: '正在读取拆解链路日志…',
+    entries: []
+  });
+  loadIngestTrace(ingestTraceState.traceId, { poll: true });
+}
+
 /* ---- URL 拆解 ---- */
 
 async function runIngestUrl() {
   const input = posQs('ingest-url-input');
   const modeSelect = posQs('ingest-mode-select');
+  const profileSelect = posQs('ingest-profile-select');
   const button = posQs('ingest-url-btn');
   const resultDiv = posQs('ingest-result');
   const url = input.value.trim();
@@ -436,21 +843,65 @@ async function runIngestUrl() {
     resultDiv.textContent = '请输入 URL';
     return;
   }
+  const clientTraceId = createIngestTraceId();
   button.disabled = true;
-  resultDiv.textContent = '正在拆解…';
+  resultDiv.innerHTML = `正在拆解… ${ingestTraceButtonHtml(clientTraceId)}`;
   try {
     const result = await fetchJson('/api/personal-os/ingest-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, mode: modeSelect.value })
+      body: JSON.stringify({ url, mode: modeSelect.value, profile: profileSelect?.value || 'glm-5.1', clientTraceId })
     });
-    resultDiv.textContent = `拆解完成 → ${result.outputPath || 'ok'}`;
+    const cardPath = result.cardPath || result.outputPath || result.ingestedPath || '';
+    const traceId = result.clientTraceId || clientTraceId;
+    resultDiv.innerHTML = cardPath
+      ? `拆解完成 → ${posEscape(cardPath)} <button class="ghost-btn compact-btn" type="button" data-action="view-ingest-result" data-card-path="${posEscape(cardPath)}">查看拆解</button>${ingestTraceButtonHtml(traceId)}<span class="field-hint"> diagnosticId: ${posEscape(result.diagnosticId || '-')}</span>`
+      : `拆解完成 ${ingestTraceButtonHtml(traceId)}`;
     input.value = '';
+    const traceModalOpen = Boolean(document.querySelector('.ingest-trace-modal'));
     await refreshDashboard();
+    if (cardPath && !traceModalOpen) {
+      await showDailyCard(cardPath);
+    }
   } catch (error) {
-    resultDiv.textContent = `拆解失败：${String(error.message || error).slice(0, 300)}`;
+    resultDiv.innerHTML = `拆解失败：${posEscape(String(error.message || error).slice(0, 700))} ${ingestTraceButtonHtml(clientTraceId)} <button class="ghost-btn compact-btn" type="button" data-action="open-support-agent">打开客服 Agent</button>`;
   } finally {
     button.disabled = false;
+  }
+}
+
+
+async function runLocalRepoIngest() {
+  const input = posQs('ingest-local-path-input');
+  const profileSelect = posQs('ingest-profile-select');
+  const button = posQs('ingest-local-btn');
+  const resultDiv = posQs('ingest-result');
+  const repoPath = String(input?.value || '').trim();
+  if (!repoPath) {
+    resultDiv.textContent = '请输入本地仓库路径';
+    return;
+  }
+  const clientTraceId = createIngestTraceId();
+  if (button) button.disabled = true;
+  resultDiv.innerHTML = `正在深读本地仓库… ${ingestTraceButtonHtml(clientTraceId)}`;
+  try {
+    const result = await fetchJson('/api/personal-os/ingest-local-repo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: repoPath, profile: profileSelect?.value || 'glm-5.1', clientTraceId })
+    });
+    const cardPath = result.cardPath || result.outputPath || '';
+    const traceId = result.clientTraceId || clientTraceId;
+    resultDiv.innerHTML = cardPath
+      ? `本地仓库深读完成 → ${posEscape(cardPath)} <button class="ghost-btn compact-btn" type="button" data-action="view-ingest-result" data-card-path="${posEscape(cardPath)}">查看拆解</button>${ingestTraceButtonHtml(traceId)}<span class="field-hint"> diagnosticId: ${posEscape(result.diagnosticId || '-')}</span>`
+      : `本地仓库深读完成 ${ingestTraceButtonHtml(traceId)}`;
+    if (input) input.value = '';
+    await refreshDashboard();
+    if (cardPath) await showDailyCard(cardPath);
+  } catch (error) {
+    resultDiv.innerHTML = `本地仓库深读失败：${posEscape(String(error.message || error).slice(0, 700))} ${ingestTraceButtonHtml(clientTraceId)} <button class="ghost-btn compact-btn" type="button" data-action="open-support-agent">打开客服 Agent</button>`;
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
@@ -468,12 +919,69 @@ if (ingestBtn) {
   ingestBtn.addEventListener('click', runIngestUrl);
 }
 
+const localIngestBtn = posQs('ingest-local-btn');
+if (localIngestBtn) {
+  localIngestBtn.addEventListener('click', runLocalRepoIngest);
+}
+
+const localIngestInput = posQs('ingest-local-path-input');
+if (localIngestInput) {
+  localIngestInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') runLocalRepoIngest();
+  });
+}
+
 const ingestInput = posQs('ingest-url-input');
 if (ingestInput) {
   ingestInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') runIngestUrl();
   });
 }
+
+document.addEventListener('click', async (event) => {
+  const actionNode = event.target.closest('[data-action]');
+  if (!actionNode) return;
+  const action = actionNode.getAttribute('data-action');
+  if (action === 'close-pos-modal') {
+    const modal = actionNode.closest('.pos-modal-overlay');
+    if (modal?.classList.contains('ingest-trace-modal')) stopIngestTracePolling();
+    modal?.remove();
+    return;
+  }
+  if (action === 'open-support-agent') {
+    setSupportDrawer(true, { announce: true });
+    return;
+  }
+  if (action === 'view-ingest-trace') {
+    const traceId = actionNode.getAttribute('data-trace-id');
+    if (!traceId) return;
+    openIngestTracePreview(traceId);
+    return;
+  }
+  if (action === 'refresh-ingest-trace') {
+    const traceId = actionNode.getAttribute('data-trace-id') || ingestTraceState.traceId;
+    await loadIngestTrace(traceId, { poll: true });
+    return;
+  }
+  if (action === 'view-daily-card' || action === 'view-ingest-result') {
+    const cardPath = actionNode.getAttribute('data-card-path');
+    if (!cardPath) return;
+    actionNode.disabled = true;
+    try {
+      await showDailyCard(cardPath);
+    } catch (error) {
+      posQs('pos-run-status').textContent = `打开失败：${String(error.message || error).slice(0, 240)}`;
+    } finally {
+      actionNode.disabled = false;
+    }
+    return;
+  }
+  if (action === 'delete-daily-card') {
+    const cardPath = actionNode.getAttribute('data-card-path');
+    if (!cardPath) return;
+    await deleteDailyCard(cardPath, actionNode.getAttribute('data-card-title'), actionNode);
+  }
+});
 
 /* ---- 可视化事件绑定 ---- */
 
@@ -486,6 +994,71 @@ const visRefreshBtn = posQs('vis-refresh-btn');
 if (visRefreshBtn) {
   visRefreshBtn.addEventListener('click', async () => {
     await renderVisualization();
+  });
+}
+
+const supportFloatBtn = posQs('support-agent-float');
+if (supportFloatBtn) {
+  supportFloatBtn.addEventListener('click', toggleSupportDrawer);
+}
+
+const supportHeaderBtn = posQs('support-agent-open-header');
+if (supportHeaderBtn) {
+  supportHeaderBtn.addEventListener('click', () => setSupportDrawer(true, { announce: true }));
+}
+
+const supportRefreshBtn = posQs('support-refresh-btn');
+if (supportRefreshBtn) {
+  supportRefreshBtn.addEventListener('click', async () => {
+    await refreshSupportAgent({ announce: true });
+  });
+}
+
+const supportIngestBtn = posQs('support-ingest-btn');
+if (supportIngestBtn) {
+  supportIngestBtn.addEventListener('click', async () => {
+    await refreshSupportAgent({ announce: false });
+    const data = supportAgentState.diagnostics;
+    const latest = data?.diagnostics?.latestIngest;
+    addSupportMessage('agent', latest
+      ? `最近拆解事件：${latest.event || '-'}\n日志：${data.diagnosticsLog}\n优先看 diagnosticId、profile、analysisMode、stdoutTail、stderrTail。`
+      : '还没有拆解事件。先在总览页粘贴一个 GitHub URL 运行拆解，再回到这里刷新。', 'ingest check');
+  });
+}
+
+const supportUsageBtn = posQs('support-usage-btn');
+if (supportUsageBtn) {
+  supportUsageBtn.addEventListener('click', async () => {
+    if (!supportAgentState.diagnostics) await refreshSupportAgent({ announce: false });
+    addSupportMessage('agent', localUsageGuide(supportAgentState.diagnostics), 'usage');
+  });
+}
+
+const supportMascot = posQs('support-agent-mascot');
+if (supportMascot) {
+  supportMascot.addEventListener('click', () => {
+    supportMascot.classList.toggle('excited');
+    addSupportMessage('agent', supportMascot.classList.contains('excited') ? '我在，点刷新诊断就能开始排查。' : '收到，我先保持安静。', 'mascot');
+  });
+}
+
+const supportSendBtn = posQs('support-agent-send');
+if (supportSendBtn) {
+  supportSendBtn.addEventListener('click', async () => {
+    const input = posQs('support-agent-input');
+    const message = input?.value || '';
+    if (input) input.value = '';
+    await askSupportAgent(message);
+  });
+}
+
+const supportInput = posQs('support-agent-input');
+if (supportInput) {
+  supportInput.addEventListener('keydown', async (event) => {
+    if (event.key !== 'Enter') return;
+    const message = supportInput.value;
+    supportInput.value = '';
+    await askSupportAgent(message);
   });
 }
 

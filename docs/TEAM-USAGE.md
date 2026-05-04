@@ -61,6 +61,8 @@ Forge 里的默认主顺序不是随机角色轮询，而是：
 
 ## 卡住时先看什么
 
+- Personal OS 页面卡住时，先打开 `/personal-os/support-agent`，点“刷新诊断”或“排查拆解”。客服 Agent 会汇总 docs、项目文件索引、验收报告和 `runtime/logs/personal-os/*.jsonl`。
+- URL 拆解失败时，页面会返回 `diagnosticId`。用它去最新诊断日志里查 url/mode/profile/timeout、子进程退出码、stdout/stderr 摘要。
 - 如果页面停在 `timeAuditor 思考中...` 很久，优先查看实时事件日志是否出现 `provider.error`
 - 现在服务端会对单次 provider 请求设置超时，超时后会显性抛错，而不是无限等待
 - 同一 `Base URL` 下挂多个不同模型时，建议直接在页面上按秒填写共享间隔，不要只靠默认值

@@ -15,6 +15,7 @@
     </div>
     <div class="pos-actions">
       <a class="ghost-btn" href="/">Forge 工作台</a>
+      <button id="support-agent-open-header" class="ghost-btn compact-btn" type="button">诊断客服</button>
       <button id="run-scheduler-once" class="ghost-btn compact-btn" type="button">执行一次闭环</button>
       <button id="run-daily-reading" class="teal-btn" type="button">运行每日阅读</button>
     </div>
@@ -32,6 +33,7 @@
     <a href="/personal-os/team" data-route="/personal-os/team">TeamOps</a>
     <a href="/personal-os/components" data-route="/personal-os/components">工程组件</a>
     <a href="/personal-os/feishu" data-route="/personal-os/feishu">飞书状态</a>
+    <a href="/personal-os/support-agent" data-route="/personal-os/support-agent">客服 Agent</a>
     <a href="/personal-os/visualization" data-route="/personal-os/visualization">可视化</a>
   </nav>
 
@@ -59,13 +61,62 @@
           <option value="engineering-decomposition">工程拆解</option>
           <option value="wiki">Wiki 页面</option>
         </select>
+        <select id="ingest-profile-select">
+          <option value="glm-5.1" selected>glm-5.1</option>
+          <option value="repo-analyzer">repo-analyzer</option>
+          <option value="engineering-decomposer">engineering-decomposer</option>
+        </select>
         <button id="ingest-url-btn" class="teal-btn compact-btn" type="button">拆解</button>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+        <input id="ingest-local-path-input" type="text" placeholder="本地仓库路径，例如 /Users/easonchan/Desktop/aegisflow-personal-os-engineering" style="flex:1;min-width:320px;" />
+        <button id="ingest-local-btn" class="ghost-btn compact-btn" type="button">本地仓库深读</button>
       </div>
       <div id="ingest-result" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
     </section>
 
+    <!-- 诊断客服 Agent -->
+    <section class="support-agent-panel support-agent-drawer" id="support-agent-panel" aria-hidden="true">
+      <div class="support-agent-shell">
+        <div class="support-agent-side">
+          <button class="mascot-button" id="support-agent-mascot" type="button" aria-label="客服 Agent">
+            <span class="mascot-face">
+              <span class="mascot-ear left"></span>
+              <span class="mascot-ear right"></span>
+              <span class="mascot-eye left"></span>
+              <span class="mascot-eye right"></span>
+              <span class="mascot-cheek left"></span>
+              <span class="mascot-cheek right"></span>
+              <span class="mascot-mouth"></span>
+            </span>
+            <span class="mascot-body">
+              <span class="mascot-badge">GLM</span>
+            </span>
+          </button>
+          <div class="support-agent-status">
+            <div class="dock-title">Support Agent</div>
+            <div id="support-agent-mood" class="overview-title">待命</div>
+            <div id="support-agent-model" class="field-hint">glm-5.1</div>
+          </div>
+          <div class="button-row">
+            <button id="support-refresh-btn" class="teal-btn compact-btn" type="button">刷新诊断</button>
+            <button id="support-ingest-btn" class="ghost-btn compact-btn" type="button">排查拆解</button>
+            <button id="support-usage-btn" class="ghost-btn compact-btn" type="button">使用指南</button>
+          </div>
+        </div>
+        <div class="support-agent-main">
+          <div id="support-agent-diagnostics" class="support-diagnostics-grid"></div>
+          <div id="support-agent-chat" class="support-chat-log"></div>
+          <div class="support-chat-input">
+            <input id="support-agent-input" type="text" placeholder="问一句：为什么拆解失败、下一步怎么用？" />
+            <button id="support-agent-send" class="teal-btn compact-btn" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 主面板网格 -->
-    <section class="pos-grid">
+    <section class="pos-grid" id="main-dashboard-grid">
       <!-- 每日阅读卡片 -->
       <article class="pos-panel wide" id="daily-reading-panel">
         <div class="dock-title-row">
@@ -85,13 +136,13 @@
       </article>
 
       <!-- 飞书状态 -->
-      <article class="pos-panel">
+      <article class="pos-panel" id="feishu-panel">
         <div class="dock-title">飞书状态</div>
         <div id="feishu-status" class="mini-stack"></div>
       </article>
 
       <!-- 学习进度 -->
-      <article class="pos-panel">
+      <article class="pos-panel" id="learning-panel">
         <div class="dock-title-row">
           <div class="dock-title">学习进度</div>
         </div>
@@ -116,6 +167,15 @@
         <div id="learning-roadmap-status" class="mini-stack"></div>
       </article>
 
+      <!-- Skills Registry -->
+      <article class="pos-panel wide-2" id="skills-registry-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Skills Registry</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/learning-roadmap">学习路线</a>
+        </div>
+        <div id="skills-registry-status" class="mini-stack"></div>
+      </article>
+
       <!-- Feynman Publishing -->
       <article class="pos-panel wide-2" id="feynman-panel">
         <div class="dock-title-row">
@@ -135,13 +195,13 @@
       </article>
 
       <!-- 调度器状态 -->
-      <article class="pos-panel">
+      <article class="pos-panel" id="scheduler-panel">
         <div class="dock-title">调度器</div>
         <div id="scheduler-status" class="mini-stack"></div>
       </article>
 
       <!-- 知识库统计 -->
-      <article class="pos-panel">
+      <article class="pos-panel" id="knowledge-stats-panel">
         <div class="dock-title">知识库</div>
         <div id="knowledge-stats" class="mini-stack"></div>
       </article>
@@ -169,6 +229,11 @@
       </article>
     </section>
   </main>
+
+  <button id="support-agent-float" class="support-agent-float" type="button" aria-label="打开客服 Agent">
+    <span class="support-agent-float-face">🦞</span>
+    <span>Agent</span>
+  </button>
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
   <script>

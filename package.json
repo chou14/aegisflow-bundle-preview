@@ -14,7 +14,9 @@
     "personal-os:smoke": "node scripts/personal-os-smoke.js",
     "personal-os:verify-extension": "bash scripts/acceptance/verify_product_loop.sh && bash scripts/acceptance/verify_learning_roadmap.sh && bash scripts/acceptance/verify_teamops_dashboard.sh && bash scripts/acceptance/verify_teamops_feishu_commands.sh && bash scripts/acceptance/verify_device_adapters.sh && bash scripts/acceptance/verify_privacy_boundary.sh",
     "personal-os:backup": "node scripts/personal-os-backup.js",
-    "personal-os:restore": "node scripts/personal-os-restore.js"
+    "personal-os:restore": "node scripts/personal-os-restore.js",
+    "personal-os:export-safe": "node scripts/export-safe-zip.js",
+    "validate:ingest-strict": "node -c scripts/ingest/run-ingest.js && node -c packages/ingest/quality-gate.js && node -c scripts/ingest/local/fetch-local-repo-evidence.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",

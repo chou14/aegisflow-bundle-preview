@@ -1,0 +1,12 @@
+{
+  "id": "review_20260503_013",
+  "taskId": "task_20260502_001",
+  "title": "Codex acceptance review",
+  "reviewer": "codex",
+  "status": "open",
+  "ai_summary": "Codex 初审摘要：确认任务有验收标准、dry-run 卡片、风险事实信号和 publish:false。",
+  "acceptanceEvidence": [],
+  "createdAt": "2026-05-03T06:46:50.544Z",
+  "updatedAt": "2026-05-03T06:46:50.544Z",
+  "publish": false
+}

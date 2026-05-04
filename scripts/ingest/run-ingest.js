@@ -6,14 +6,15 @@
  * 支持两种模式：
  *   1. wiki (默认)  — 通用 URL 采集，生成知识卡片
  *   2. engineering-decomposition — GitHub URL 工程拆解，调用 LLM 做深度分析
+ *   3. local-engineering-decomposition — 本地仓库路径深度证据采集与拆解
  *
  * 工程拆解模式：
- *   - 有 API key  → analysis_mode: llm   → 调用 LLM 做真正的工程拆解
- *   - 无 API key  → analysis_mode: fallback_template → 基于模板生成低质量卡片
- *   - dry-run     → analysis_mode: dry_run  → 不调用任何外部 API
+ *   - 有可用 LLM → analysis_mode: llm → 调用 LLM 做真正的工程拆解
+ *   - 无可用 LLM → 直接失败，不生成 fallback 卡片
+ *   - dry-run     → analysis_mode: dry_run → 不调用任何外部 API
  *
  * 输出：
- *   - knowledge/daily-reading/repo-cards/YYYY-MM-DD-owner-repo.md
+ *   - knowledge/daily-reading/repo-cards/YYYY-MM-DD-owner-repo.md（仅 LLM + 质量门禁通过时写入）
  *   - knowledge/daily-reading/ingested/YYYY-MM-DD-slug.md (通用 URL)
  *
  * 使用方式：
@@ -30,11 +31,19 @@ const ROOT = path.resolve(__dirname, '../..');
 const OUTPUT_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
 const REPO_CARDS_DIR = path.join(OUTPUT_DIR, 'repo-cards');
 const INGESTED_DIR = path.join(OUTPUT_DIR, 'ingested');
+const DIAGNOSTIC_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
+const LLM_REQUEST_TIMEOUT_MS = Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000);
+const LLM_MAX_RETRIES = Number(process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES || 1);
+const INGEST_TRACE_ID = String(process.env.AEGISFLOW_INGEST_TRACE_ID || '').trim();
+const ALLOW_DEV_FALLBACK = String(process.env.AEGISFLOW_ALLOW_DEV_FALLBACK || '0') === '1';
+const STRICT_NO_FALLBACK = String(process.env.AEGISFLOW_STRICT_NO_FALLBACK || '1') !== '0';
 
 // 动态加载，避免循环依赖
 let providerResolver = null;
 let fetchRepoEvidence = null;
 let buildRepoMap = null;
+let qualityGate = null;
+let fetchLocalRepoEvidence = null;
 
 function loadModules() {
   try {
@@ -65,6 +74,18 @@ function loadModules() {
       generateFallbackDag: () => 'flowchart TD\n  Repo --> Readme\n  Readme --> Analysis'
     };
   }
+  try {
+    qualityGate = require('../../packages/ingest/quality-gate');
+  } catch (_) {
+    qualityGate = {
+      assertQuality: () => ({ ok: true, warnings: ['quality-gate module not found'] })
+    };
+  }
+  try {
+    fetchLocalRepoEvidence = require('./local/fetch-local-repo-evidence').fetchLocalRepoEvidence;
+  } catch (_) {
+    fetchLocalRepoEvidence = null;
+  }
 }
 
 // --- 工具函数 ---
@@ -79,6 +100,30 @@ function todayKey(date = new Date()) {
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function ingestLog(event, details = {}, error = null) {
+  const tracedDetails = INGEST_TRACE_ID ? { traceId: INGEST_TRACE_ID, ...details } : details;
+  const entry = {
+    id: crypto.randomUUID(),
+    at: nowIso(),
+    scope: 'run-ingest',
+    ...(INGEST_TRACE_ID ? { traceId: INGEST_TRACE_ID } : {}),
+    event,
+    details: tracedDetails,
+    ...(error ? { error: { message: String(error.message || error).slice(0, 1000), stack: String(error.stack || '').split('\n').slice(0, 6).join('\n') } } : {})
+  };
+  try {
+    ensureDir(DIAGNOSTIC_LOG_DIR);
+    const logPath = path.join(DIAGNOSTIC_LOG_DIR, `ingest-${todayKey()}.jsonl`);
+    fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch (_) {
+    // Logging must never block ingest.
+  }
+  const line = `[ingest] ${event}: ${JSON.stringify(tracedDetails).slice(0, 1200)}`;
+  if (error || /fail|error|timeout/i.test(event)) console.error(line);
+  else console.error(line);
+  return entry.id;
 }
 
 function sha(value) {
@@ -206,18 +251,23 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
       systemPrompt,
       userPrompt,
       {
-        maxRetries: 2,
-        requestTimeoutMs: 120000,
+        maxRetries: Number.isFinite(LLM_MAX_RETRIES) && LLM_MAX_RETRIES >= 0 ? LLM_MAX_RETRIES : 1,
+        requestTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) && LLM_REQUEST_TIMEOUT_MS > 0 ? LLM_REQUEST_TIMEOUT_MS : 90000,
         temperature: 0.2,
         responseFormat: 'json_object',
         emit: (event, data) => {
-          console.error(`[llm] ${event}:`, JSON.stringify(data).slice(0, 200));
+          ingestLog(`llm.${event}`, {
+            profile: providerConfig.profileUsed || provider?.profileKey || '',
+            baseUrl: provider?.baseUrl || '',
+            model: provider?.model || '',
+            ...data
+          });
         }
       }
     );
 
     if (reasoningContent) {
-      console.error(`[llm] Reasoning tokens received: ${reasoningContent.length} chars`);
+      ingestLog('llm.reasoning-content-received', { chars: reasoningContent.length });
     }
 
     // 尝试解析 JSON
@@ -587,14 +637,29 @@ async function runIngest(options = {}) {
 
   const {
     url,
+    repoPath,
     mode = 'wiki',
     date = todayKey(),
     dryRun = false,
     profile = 'repo-analyzer'
   } = options;
 
-  if (!url) {
-    throw new Error('--url is required');
+  const runId = ingestLog('run-started', {
+    url,
+    repoPath,
+    mode,
+    date,
+    dryRun,
+    profile,
+    llmTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) ? LLM_REQUEST_TIMEOUT_MS : 90000,
+    llmMaxRetries: Number.isFinite(LLM_MAX_RETRIES) ? LLM_MAX_RETRIES : 1,
+    strictNoFallback: STRICT_NO_FALLBACK,
+    allowDevFallback: ALLOW_DEV_FALLBACK
+  });
+
+  if (!url && !repoPath) {
+    ingestLog('validation-error', { runId, reason: '--url or --repo-path is required' });
+    throw new Error('--url or --repo-path is required');
   }
 
   const isGithub = url.includes('github.com');
@@ -615,10 +680,98 @@ async function runIngest(options = {}) {
     decompositionPrompt = 'You are an engineering decomposition expert. Analyze the GitHub repo evidence and output structured JSON.';
   }
 
+  /* ====== 模式 0：local-engineering-decomposition ====== */
+  if (mode === 'local-engineering-decomposition') {
+    if (!fetchLocalRepoEvidence) {
+      throw new Error('本地仓库证据采集模块不可用：scripts/ingest/local/fetch-local-repo-evidence.js');
+    }
+    const localPath = repoPath || url;
+    const resultMeta = {
+      date,
+      analysisMode: dryRun ? 'dry_run' : 'llm',
+      modelProfile: profile
+    };
+    if (dryRun) {
+      ingestLog('dry-run-completed', { runId, repoPath: localPath, mode: 'local-engineering-decomposition' });
+      return { ok: true, date, title: localPath, sourceType: 'local_repo', sourceUrl: localPath, mode, analysisMode: 'dry_run', analysisQuality: 'low' };
+    }
+
+    const modelConfig = providerResolver.resolveForDecomposition(profile);
+    resultMeta.modelProfile = modelConfig.profileUsed || profile;
+    ingestLog('model-profile-resolved', {
+      runId,
+      requestedProfile: profile,
+      profileUsed: modelConfig.profileUsed || modelConfig.provider?.profileKey || profile,
+      canCallLLM: modelConfig.canCallLLM,
+      mode: modelConfig.mode,
+      reason: modelConfig.reason,
+      baseUrl: modelConfig.provider?.baseUrl || '',
+      model: modelConfig.provider?.model || ''
+    });
+    if (!modelConfig.canCallLLM) {
+      ingestLog('llm-required-no-fallback', { runId, repoPath: localPath, profile, reason: modelConfig.reason });
+      throw new Error(`工程拆解需要可用 LLM，已禁止 fallback：${modelConfig.reason || 'model profile not callable'}`);
+    }
+
+    ingestLog('local-evidence-fetch-started', { runId, repoPath: localPath });
+    const evidence = fetchLocalRepoEvidence(localPath);
+    ingestLog('local-evidence-fetch-completed', {
+      runId,
+      repo: evidence.target.repo,
+      rootItems: (evidence.root_tree || []).length,
+      selectedFiles: Object.keys(evidence.selected_files || {}).length
+    });
+
+    let decomposition;
+    try {
+      const result = await callLLMDecomposition(evidence, modelConfig, decompositionPrompt);
+      decomposition = result.decomposition;
+      ingestLog('llm-decomposition-completed', {
+        runId,
+        repo: evidence.target.repo,
+        components: (decomposition.engineering_components || []).length,
+        thoughts: (decomposition.engineering_thoughts || []).length
+      });
+    } catch (err) {
+      ingestLog('llm-decomposition-failed-no-fallback', { runId, repo: evidence.target.repo }, err);
+      throw new Error(`LLM 拆解失败，已禁止 fallback：${String(err.message || err).slice(0, 500)}`);
+    }
+
+    if (!(decomposition.mermaid || {}).component_dag) {
+      decomposition.mermaid = decomposition.mermaid || {};
+      decomposition.mermaid.component_dag = generateGithubDag(evidence);
+    }
+
+    const gateResult = qualityGate.assertQuality(decomposition, evidence, resultMeta, { requirePackageManifest: false });
+    ingestLog('quality-gate-passed', { runId, repo: evidence.target.repo, metrics: gateResult.metrics, warnings: gateResult.warnings });
+
+    const cardPath = path.join(REPO_CARDS_DIR, `${date}-${slugify(evidence.target.repo)}-local.md`);
+    const cardContent = renderEngineeringDecompositionCard(decomposition, evidence, resultMeta);
+    fs.writeFileSync(cardPath, cardContent, 'utf8');
+    ingestLog('card-written', { runId, repo: evidence.target.repo, cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'), analysisMode: resultMeta.analysisMode });
+
+    return {
+      ok: true,
+      date,
+      title: evidence.target.repo,
+      sourceType: 'local_repo',
+      sourceUrl: evidence.target.url,
+      mode,
+      analysisMode: resultMeta.analysisMode,
+      analysisQuality: 'normal',
+      modelProfile: resultMeta.modelProfile,
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
+      componentsDetected: (decomposition.engineering_components || []).length,
+      thoughtsDetected: (decomposition.engineering_thoughts || []).length,
+      qualityGate: { ok: true, metrics: gateResult.metrics, warnings: gateResult.warnings }
+    };
+  }
+
   /* ====== 模式 1：engineering-decomposition ====== */
   if (isDecomp && isGithub) {
     const parsed = fetchRepoEvidence.parseRepoUrl(url);
     if (!parsed) {
+      ingestLog('validation-error', { runId, reason: 'Cannot parse GitHub URL', url });
       throw new Error(`Cannot parse GitHub URL: ${url}`);
     }
 
@@ -630,6 +783,7 @@ async function runIngest(options = {}) {
 
     // Dry-run 模式
     if (dryRun) {
+      ingestLog('dry-run-completed', { runId, repo: parsed.fullName, mode: 'engineering-decomposition' });
       return {
         ok: true,
         date,
@@ -646,20 +800,41 @@ async function runIngest(options = {}) {
     // 解析模型配置
     const modelConfig = providerResolver.resolveForDecomposition(profile);
     resultMeta.modelProfile = modelConfig.profileUsed || profile;
+    ingestLog('model-profile-resolved', {
+      runId,
+      requestedProfile: profile,
+      profileUsed: modelConfig.profileUsed || modelConfig.provider?.profileKey || profile,
+      canCallLLM: modelConfig.canCallLLM,
+      mode: modelConfig.mode,
+      reason: modelConfig.reason,
+      baseUrl: modelConfig.provider?.baseUrl || '',
+      model: modelConfig.provider?.model || ''
+    });
 
     if (!modelConfig.canCallLLM) {
-      // 无 LLM → fallback
+      ingestLog('llm-required-no-fallback', { runId, repo: parsed.fullName, profile, reason: modelConfig.reason });
+      if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
+        throw new Error(`工程拆解需要可用 LLM，已禁止 fallback：${modelConfig.reason || 'model profile not callable'}`);
+      }
       resultMeta.analysisMode = 'fallback_template';
     } else {
       resultMeta.analysisMode = 'llm';
     }
 
     // 采集证据
-    console.error(`[ingest] Fetching evidence for ${parsed.fullName}...`);
+    ingestLog('evidence-fetch-started', { runId, repo: parsed.fullName });
     let evidence;
     try {
       evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
+      ingestLog('evidence-fetch-completed', {
+        runId,
+        repo: parsed.fullName,
+        rootItems: (evidence.root_tree || []).length,
+        keyDirs: evidence.key_dirs || [],
+        errors: evidence.errors || []
+      });
     } catch (err) {
+      ingestLog('evidence-fetch-failed', { runId, repo: parsed.fullName }, err);
       return {
         ok: false,
         date,
@@ -674,22 +849,35 @@ async function runIngest(options = {}) {
 
     // 执行拆解
     let decomposition;
-    console.error(`[ingest] Decomposition mode: ${resultMeta.analysisMode}`);
+    ingestLog('decomposition-started', { runId, repo: parsed.fullName, analysisMode: resultMeta.analysisMode });
 
     if (resultMeta.analysisMode === 'llm') {
       try {
         const result = await callLLMDecomposition(evidence, modelConfig, decompositionPrompt);
         decomposition = result.decomposition;
+        ingestLog('llm-decomposition-completed', {
+          runId,
+          repo: parsed.fullName,
+          components: (decomposition.engineering_components || []).length,
+          thoughts: (decomposition.engineering_thoughts || []).length
+        });
       } catch (err) {
-        console.error(`[ingest] LLM decomposition failed, falling back: ${String(err.message || err).slice(0, 200)}`);
+        ingestLog('llm-decomposition-failed-no-fallback', { runId, repo: parsed.fullName }, err);
+        if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
+          throw new Error(`LLM 拆解失败，已禁止 fallback：${String(err.message || err).slice(0, 500)}`);
+        }
         resultMeta.analysisMode = 'fallback_template';
-        resultMeta.modelProfile = 'none';
+        resultMeta.modelProfile = 'dev-fallback';
         resultMeta.llmError = String(err.message || err).slice(0, 300);
       }
     }
 
-    // Fallback 模式
+    // 开发调试 fallback：默认禁用，且不应作为正常成功链路。
     if (!decomposition) {
+      if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
+        throw new Error('拆解结果为空，已禁止 fallback 入库。');
+      }
+      ingestLog('dev-fallback-decomposition-started', { runId, repo: parsed.fullName });
       decomposition = buildFallbackDecomposition(evidence);
     }
 
@@ -699,6 +887,14 @@ async function runIngest(options = {}) {
       decomposition.mermaid.component_dag = generateGithubDag(evidence);
     }
 
+    const gateResult = qualityGate.assertQuality(decomposition, evidence, resultMeta);
+    ingestLog('quality-gate-passed', {
+      runId,
+      repo: parsed.fullName,
+      metrics: gateResult.metrics,
+      warnings: gateResult.warnings
+    });
+
     // 写入 Markdown
     const cardPath = path.join(
       REPO_CARDS_DIR,
@@ -706,6 +902,12 @@ async function runIngest(options = {}) {
     );
     const cardContent = renderEngineeringDecompositionCard(decomposition, evidence, resultMeta);
     fs.writeFileSync(cardPath, cardContent, 'utf8');
+    ingestLog('card-written', {
+      runId,
+      repo: parsed.fullName,
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
+      analysisMode: resultMeta.analysisMode
+    });
 
     // 同时写入 ingested 目录作索引
     const ingestedPath = path.join(
@@ -726,8 +928,21 @@ async function runIngest(options = {}) {
       ''
     ].join('\n');
     fs.writeFileSync(ingestedPath, indexContent, 'utf8');
+    ingestLog('index-written', {
+      runId,
+      repo: parsed.fullName,
+      ingestedPath: path.relative(ROOT, ingestedPath).replace(/\\/g, '/')
+    });
 
     // 返回结果
+    ingestLog('run-completed', {
+      runId,
+      repo: parsed.fullName,
+      mode: 'engineering-decomposition',
+      analysisMode: resultMeta.analysisMode,
+      componentsDetected: (decomposition.engineering_components || []).length,
+      evidenceErrors: (evidence.errors || []).length
+    });
     return {
       ok: true,
       date,
@@ -747,13 +962,15 @@ async function runIngest(options = {}) {
       hasMermaidSequence: !!(decomposition.mermaid || {}).runtime_sequence,
       hasMermaidDataflow: !!(decomposition.mermaid || {}).data_flow,
       llmError: resultMeta.llmError || null,
-      evidenceErrors: (evidence.errors || []).length
+      evidenceErrors: (evidence.errors || []).length,
+      qualityGate: { ok: true, metrics: gateResult.metrics, warnings: gateResult.warnings }
     };
   }
 
   /* ====== 模式 2：wiki（通用 URL） ====== */
   if (mode === 'wiki' && !isGithub) {
     if (dryRun) {
+      ingestLog('dry-run-completed', { runId, sourceType: 'url', mode: 'wiki' });
       return {
         ok: true,
         date,
@@ -768,6 +985,7 @@ async function runIngest(options = {}) {
     try {
       cardData = await ingestUrl(url);
     } catch (err) {
+      ingestLog('wiki-fetch-failed', { runId, url }, err);
       return {
         ok: false,
         date,
@@ -783,6 +1001,11 @@ async function runIngest(options = {}) {
       `${date}-${slugify(cardData.title)}.md`
     );
     fs.writeFileSync(cardPath, renderWikiCard(cardData, date), 'utf8');
+    ingestLog('run-completed', {
+      runId,
+      mode: 'wiki',
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/')
+    });
 
     return {
       ok: true,
@@ -799,6 +1022,7 @@ async function runIngest(options = {}) {
   // mode=wiki 但给了 GitHub URL → 使用通用 GitHub 采集
   if (mode === 'wiki' && isGithub) {
     if (dryRun) {
+      ingestLog('dry-run-completed', { runId, sourceType: 'github', mode: 'wiki' });
       return {
         ok: true,
         date,
@@ -814,6 +1038,7 @@ async function runIngest(options = {}) {
     try {
       evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
     } catch (err) {
+      ingestLog('github-wiki-evidence-failed', { runId, url }, err);
       return {
         ok: false,
         date,
@@ -870,6 +1095,12 @@ async function runIngest(options = {}) {
       ''
     ].join('\n');
     fs.writeFileSync(cardPath, wikiCard, 'utf8');
+    ingestLog('run-completed', {
+      runId,
+      mode: 'wiki',
+      sourceType: 'github',
+      cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/')
+    });
 
     return {
       ok: true,
@@ -883,6 +1114,7 @@ async function runIngest(options = {}) {
     };
   }
 
+  ingestLog('validation-error', { runId, reason: 'Unsupported mode', mode, url });
   throw new Error(`Unsupported mode: ${mode} for URL: ${url}`);
 }
 
@@ -895,8 +1127,9 @@ function showHelp() {
     'Usage: node scripts/ingest/run-ingest.js --url <URL> [options]',
     '',
     'Options:',
-    '  --url <URL>              要采集的 URL（必填）',
-    '  --mode <mode>            采集模式：wiki（默认）| engineering-decomposition',
+    '  --url <URL>              要采集的 URL',
+    '  --repo-path <path>        本地仓库路径（local-engineering-decomposition 使用）',
+    '  --mode <mode>            采集模式：wiki（默认）| engineering-decomposition | local-engineering-decomposition',
     '  --date <YYYY-MM-DD>      日期（默认当天）',
     '  --dry-run                不调用外部 API，仅验证参数',
     '  --profile <name>         工程拆解使用的 model profile（默认 repo-analyzer）',
@@ -922,6 +1155,7 @@ function parseArgs(argv) {
     if (arg === '--help' || arg === '-h') { showHelp(); return options; }
     else if (arg === '--url') options.url = argv[++i];
     else if (arg === '--mode') options.mode = argv[++i];
+    else if (arg === '--repo-path') options.repoPath = argv[++i];
     else if (arg === '--date') options.date = argv[++i];
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--profile') options.profile = argv[++i];
@@ -937,9 +1171,12 @@ if (require.main === module) {
       if (!result.ok) process.exit(1);
     })
     .catch((error) => {
-      console.error(JSON.stringify({
+      ingestLog('run-failed', { args: process.argv.slice(2) }, error);
+      console.log(JSON.stringify({
         ok: false,
-        error: String(error.message || error)
+        error: String(error.message || error),
+        code: error.code || 'INGEST_FAILED',
+        qualityGate: error.qualityGate || undefined
       }, null, 2));
       process.exit(1);
     });

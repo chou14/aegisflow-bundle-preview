@@ -28,6 +28,22 @@ check() {
   fi
 }
 
+check_status() {
+  local label="$1" expected="$2" method="$3" url="$4" body="${5:-}"
+  echo -n "[dashboard] ${label} ... "
+  local out
+  out=$(curl -s -o /tmp/aegisflow-dashboard-check.json -w '%{http_code}' -X "$method" "$url" \
+    -H 'Content-Type: application/json' \
+    ${body:+-d "$body"} 2>&1) || true
+  if [ "$out" = "$expected" ]; then
+    echo "PASS"
+    PASS=$((PASS + 1))
+  else
+    echo "FAIL (expected $expected, got: $out body: $(head -c 200 /tmp/aegisflow-dashboard-check.json 2>/dev/null || true))"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
 # 查找空闲端口
 PORT=4338
 while lsof -i :$PORT >/dev/null 2>&1; do
@@ -101,9 +117,35 @@ check "knowledge recent endpoint returns ok" \
   '"ok":true' \
   "$BASE/api/personal-os/knowledge/recent"
 
+check "diagnostics endpoint returns ok" \
+  '"ok":true' \
+  "$BASE/api/personal-os/diagnostics"
+
+check "daily reading endpoint exposes delete permission" \
+  '"canDeleteCards":true' \
+  "$BASE/api/personal-os/daily-reading"
+
+check_status "daily reading delete API protects README" \
+  "400" \
+  "DELETE" \
+  "$BASE/api/personal-os/daily-reading/card" \
+  '{"path":"knowledge/daily-reading/README.md"}'
+
 check "personal-os.html is served" \
   '<!doctype html' \
   "$BASE/personal-os"
+
+check "support agent page is served" \
+  '<!doctype html' \
+  "$BASE/personal-os/support-agent"
+
+if grep -q 'support-agent-panel' "$ROOT/public/personal-os.html" && grep -q 'support-agent/chat' "$ROOT/public/personal-os.js"; then
+  echo "[dashboard] support agent UI wired ... PASS"
+  PASS=$((PASS + 1))
+else
+  echo "[dashboard] support agent UI wired ... FAIL"
+  FAIL=$((FAIL + 1))
+fi
 
 # 关闭服务器
 kill $SERVER_PID 2>/dev/null

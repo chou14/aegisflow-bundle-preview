@@ -52,6 +52,11 @@ async function fetchGithub(apiPath, options = {}) {
   }
   if (!response.ok) throw new Error(`GitHub API error ${response.status} for ${apiPath}`);
 
+  const accept = String(headers.Accept || '').toLowerCase();
+  if (accept.includes('.raw') || accept.includes('raw')) {
+    return response.text();
+  }
+
   return response.json();
 }
 

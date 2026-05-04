@@ -77,6 +77,14 @@ npm start
 # 访问 http://127.0.0.1:4338/personal-os
 ```
 
+### 推荐上手路径
+
+1. 打开 `/personal-os/support-agent`，先点“刷新诊断”，确认验收、日志和模型 profile 状态。
+2. 回到 `/personal-os`，在“URL 一键拆解”粘贴 GitHub 仓库地址。
+3. 模式选“工程拆解”，profile 默认用 `glm-5.1`；点“拆解”。
+4. 成功后点“查看拆解”，卡片会写到 `knowledge/daily-reading/repo-cards/`。
+5. 失败时复制页面里的 `diagnosticId`，或直接回 `/personal-os/support-agent` 点“排查拆解”；原始诊断在 `runtime/logs/personal-os/*.jsonl`。
+
 ### 手动运行闭环
 ```bash
 node scripts/scheduler/run-once.js
@@ -94,8 +102,15 @@ bash scripts/scheduler/install-cron.sh
 
 ### URL 一键拆解
 ```bash
-node scripts/ingest/run-ingest.js --url https://github.com/redis/redis --mode engineering-decomposition
+node scripts/ingest/run-ingest.js --url https://github.com/redis/redis --mode engineering-decomposition --profile glm-5.1
 # 或在看板 URL 拆解区域输入链接
+```
+
+可选排障参数：
+
+```bash
+AEGISFLOW_INGEST_LLM_TIMEOUT_MS=60000 AEGISFLOW_INGEST_LLM_MAX_RETRIES=0 \
+  node scripts/ingest/run-ingest.js --url https://github.com/redis/redis --mode engineering-decomposition --profile glm-5.1
 ```
 
 ### 全量验证

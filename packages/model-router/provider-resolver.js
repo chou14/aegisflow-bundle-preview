@@ -1,7 +1,7 @@
 /**
  * 统一模型配置解析模块。
  *
- * 读取 config/providers.local.json，按 profile 名称选择模型配置。
+ * 读取 config/providers.local.json，按 profile 名称选择模型配置。可通过 AEGISFLOW_PROVIDER_CONFIG_PATH 覆盖。
  * 支持 dry-run 模式（无 API key 时跳过实际调用）。
  */
 
@@ -9,7 +9,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
-const CONFIG_PATH = path.join(ROOT, 'config', 'providers.local.json');
+const DEFAULT_CONFIG_PATH = path.join(ROOT, 'config', 'providers.local.json');
+const CONFIG_PATH = process.env.AEGISFLOW_PROVIDER_CONFIG_PATH
+  ? path.resolve(process.env.AEGISFLOW_PROVIDER_CONFIG_PATH)
+  : DEFAULT_CONFIG_PATH;
 
 /** 默认 profile 名称映射 */
 const DEFAULT_PROFILES = ['repo-analyzer', 'engineering-decomposer', 'knowledge-writer'];
@@ -103,7 +106,7 @@ function resolveForDecomposition(profileName = 'repo-analyzer') {
       provider: null,
       canCallLLM: false,
       mode: 'no_config',
-      reason: 'config/providers.local.json not found or invalid'
+      reason: `${CONFIG_PATH} not found or invalid`
     };
   }
 
@@ -173,7 +176,7 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error(`request-timeout:${requestTimeoutMs}`)), requestTimeoutMs);
+    let timer = null;
 
     try {
       const body = {
@@ -194,7 +197,17 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
         body.response_format = { type: 'json_object' };
       }
 
-      const response = await fetch(url, {
+      if (emit) {
+        emit('llm.request_started', {
+          attempt,
+          baseUrl: provider.baseUrl,
+          model: provider.model,
+          requestTimeoutMs,
+          responseFormat
+        });
+      }
+
+      const fetchPromise = fetch(url, {
         method: 'POST',
         signal: controller.signal,
         headers: {
@@ -203,33 +216,54 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
         },
         body: JSON.stringify(body)
       });
-
-      clearTimeout(timer);
+      fetchPromise.catch(() => {});
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`request-timeout:${requestTimeoutMs}`));
+        }, requestTimeoutMs);
+      });
+      const withTimeout = (promise) => Promise.race([promise, timeoutPromise]);
+      const response = await withTimeout(fetchPromise);
 
       if (response.status === 429) {
         const retryAfter = Number(response.headers.get('retry-after') || 15);
         if (emit) emit('llm.rate_limited', { attempt, retryAfter });
+        if (attempt >= maxRetries) {
+          throw new Error(`LLM rate limited 429; retry-after=${retryAfter}s`);
+        }
+        if (timer) clearTimeout(timer);
         await new Promise((r) => setTimeout(r, Math.max(retryAfter * 1000, 5000)));
         continue;
       }
 
       if (!response.ok) {
-        const text = await response.text().catch(() => '');
+        const text = await withTimeout(response.text().catch(() => ''));
         throw new Error(`LLM call failed ${response.status}: ${text.slice(0, 300)}`);
       }
 
-      const data = await response.json();
+      const data = await withTimeout(response.json());
+      if (timer) clearTimeout(timer);
       const message = data?.choices?.[0]?.message;
       const content = message?.content;
       if (!content) throw new Error('LLM returned empty content');
 
       // 提取 reasoning_content（DeepSeek 思考模式）
       const reasoningContent = message?.reasoning_content || null;
+      if (emit) {
+        emit('llm.request_succeeded', {
+          attempt,
+          model: provider.model,
+          contentChars: String(content || '').length,
+          reasoningChars: reasoningContent ? String(reasoningContent).length : 0
+        });
+      }
 
       return { content, reasoningContent };
     } catch (error) {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       lastError = error;
+      if (emit) emit('llm.request_failed', { attempt, error: String(error.message || error).slice(0, 300) });
       if (attempt < maxRetries) {
         if (emit) emit('llm.retry', { attempt, error: String(error.message || error).slice(0, 200) });
         await new Promise((r) => setTimeout(r, Math.min(2000 * (attempt + 1), 15000)));
