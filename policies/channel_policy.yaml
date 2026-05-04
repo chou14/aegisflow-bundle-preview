@@ -1,0 +1,23 @@
+channels:
+  feishu:
+    priority: P0
+    default_status: raw
+    auto_reply: dry_run_first
+    audit_log: required
+  wechat:
+    priority: P1
+    default_status: pending
+    read_only_default: true
+    auto_reply: false
+    allowlist_required: true
+  trendshift:
+    priority: P1
+    default_status: pending
+    adapter_mode: dry_run_until_configured
+  x:
+    priority: P1
+    default_status: pending
+    api_required_for_auto_fetch: true
+  manual:
+    priority: P2
+    default_status: raw

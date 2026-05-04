@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/schemas/BotInboxEvent.schema.json",
+  "title": "BotInboxEvent",
+  "type": "object",
+  "required": ["platform", "raw"],
+  "additionalProperties": true,
+  "properties": {
+    "platform": {
+      "type": "string",
+      "minLength": 1,
+      "examples": ["feishu", "wechat", "trendshift", "manual"]
+    },
+    "channelId": { "type": "string" },
+    "messageId": { "type": "string" },
+    "sender": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "raw": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": true,
+      "properties": {
+        "text": { "type": "string" },
+        "timestamp": { "type": "string" }
+      }
+    },
+    "extracted": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "links": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "commands": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "mentionsBot": { "type": "boolean" }
+      }
+    }
+  }
+}

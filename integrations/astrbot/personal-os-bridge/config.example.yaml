@@ -1,0 +1,50 @@
+personal_os:
+  base_url: "http://127.0.0.1:4338"
+  inbox_endpoint: "/api/bot/inbox"
+  command_endpoint: "/api/bot/command"
+  api_token: "${AEGISFLOW_BOT_TOKEN}"
+  dry_run: true
+
+platforms:
+  feishu:
+    enabled: true
+    allow_groups: []
+    auto_reply: true
+
+  wechat:
+    enabled: false
+    allow_groups: []
+    mode: read_only_pending
+    auto_reply: false
+
+filters:
+  process_only:
+    - mentions_bot
+    - slash_command
+    - github_url
+    - trend_keyword
+  ignore:
+    - image_only
+    - sticker
+    - voice
+    - red_packet
+
+commands:
+  enabled:
+    - save
+    - digest
+    - repo
+    - trend
+    - ask
+    - consensus
+    - status
+    - inbox
+    - kb
+    - team
+    - codex
+    - learn
+    - feynman
+
+rate_limit:
+  per_group_per_minute: 6
+  max_message_length: 6000

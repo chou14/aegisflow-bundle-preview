@@ -70,6 +70,11 @@ function validateContracts() {
   requireFile('schemas/product-loop/weekly_report.schema.json');
   requireFile('schemas/teamops/task_card.schema.json');
   requireFile('schemas/teamops/risk_report.schema.json');
+  requireFile('packages/botops-contracts/BotInboxEvent.schema.json');
+  requireFile('packages/botops-contracts/BotExtractedItem.schema.json');
+  requireFile('packages/botops-contracts/BotCommand.schema.json');
+  requireFile('packages/botops-contracts/ConsensusJob.schema.json');
+  requireFile('packages/botops-contracts/TrendItem.schema.json');
   requireFile('packages/feynman-publishing/index.js');
   requireFile('scripts/feynman/generate-output-task.js');
   requireFile('scripts/feynman/create-feynman-draft.js');
@@ -87,7 +92,11 @@ function validatePolicies() {
     'policies/retrieval_policy.yaml',
     'policies/sandbox_policy.yaml',
     'policies/teamops_policy.yaml',
-    'policies/publishing_policy.yaml'
+    'policies/publishing_policy.yaml',
+    'policies/botops_policy.yaml',
+    'policies/consensus_policy.yaml',
+    'policies/channel_policy.yaml',
+    'policies/no_fallback_policy.yaml'
   ];
 
   for (const policyFile of policyFiles) {

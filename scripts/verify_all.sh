@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=27
+TOTAL_STEPS=35
 
 run_step() {
   local step_num="$1" label="$2"
@@ -63,61 +63,85 @@ run_step 7 "Engineering Components" bash scripts/acceptance/verify_engineering_c
 run_step 8 "Feishu Remote" bash scripts/acceptance/verify_feishu_remote.sh
 
 # Step 9
-run_step 9 "Knowledge Engine" bash scripts/acceptance/verify_knowledge_engine.sh
+run_step 9 "No-Fallback Quality Gate" bash scripts/acceptance/verify_no_fallback_gate.sh
 
 # Step 10
-run_step 10 "Learning Engine" bash scripts/acceptance/verify_learning_engine.sh
+run_step 10 "BotOps Inbox" bash scripts/acceptance/verify_bot_inbox.sh
 
 # Step 11
-run_step 11 "Project Factory" bash scripts/acceptance/verify_project_factory.sh
+run_step 11 "AstrBot Bridge" bash scripts/acceptance/verify_astrbot_bridge.sh
 
 # Step 12
-run_step 12 "Product Loop" bash scripts/acceptance/verify_product_loop.sh
+run_step 12 "BotOps Commands" bash scripts/acceptance/verify_bot_commands.sh
 
 # Step 13
-run_step 13 "Learning Roadmap" bash scripts/acceptance/verify_learning_roadmap.sh
+run_step 13 "Consensus Engine" bash scripts/acceptance/verify_consensus_engine.sh
 
 # Step 14
-run_step 14 "TeamOps Dashboard" bash scripts/acceptance/verify_teamops_dashboard.sh
+run_step 14 "Trend Sources" bash scripts/acceptance/verify_trend_sources.sh
 
 # Step 15
-run_step 15 "TeamOps Feishu Commands" bash scripts/acceptance/verify_teamops_feishu_commands.sh
+run_step 15 "WeChat Pending" bash scripts/acceptance/verify_wechat_pending.sh
 
 # Step 16
-run_step 16 "Device Adapters" bash scripts/acceptance/verify_device_adapters.sh
+run_step 16 "Feishu CLI Sidecar" bash scripts/acceptance/verify_feishu_cli_sidecar.sh
 
 # Step 17
-run_step 17 "Privacy Boundary" bash scripts/acceptance/verify_privacy_boundary.sh
+run_step 17 "Knowledge Engine" bash scripts/acceptance/verify_knowledge_engine.sh
 
 # Step 18
-run_step 18 "Sandbox Policy" bash scripts/acceptance/verify_sandbox_policy.sh
+run_step 18 "Learning Engine" bash scripts/acceptance/verify_learning_engine.sh
 
 # Step 19
-run_step 19 "Feynman Publishing Engine" bash scripts/acceptance/verify_feynman_engine.sh
+run_step 19 "Project Factory" bash scripts/acceptance/verify_project_factory.sh
 
 # Step 20
-run_step 20 "Public Site Build" bash scripts/acceptance/verify_public_site_build.sh
+run_step 20 "Product Loop" bash scripts/acceptance/verify_product_loop.sh
 
 # Step 21
-run_step 21 "Publish Gate" bash scripts/acceptance/verify_publish_gate.sh
+run_step 21 "Learning Roadmap" bash scripts/acceptance/verify_learning_roadmap.sh
 
 # Step 22
-run_step 22 "Sensitive Scan" bash scripts/acceptance/verify_sensitive_scan.sh
+run_step 22 "TeamOps Dashboard" bash scripts/acceptance/verify_teamops_dashboard.sh
 
 # Step 23
-run_step 23 "Codex Autopilot Queue" bash scripts/acceptance/verify_codex_autopilot_queue.sh
+run_step 23 "TeamOps Feishu Commands" bash scripts/acceptance/verify_teamops_feishu_commands.sh
 
 # Step 24
-run_step 24 "Codex Autopilot Checkpoint" bash scripts/acceptance/verify_codex_autopilot_checkpoint.sh
+run_step 24 "Device Adapters" bash scripts/acceptance/verify_device_adapters.sh
 
 # Step 25
-run_step 25 "Codex Autopilot Rate Limit" bash scripts/acceptance/verify_codex_autopilot_rate_limit.sh
+run_step 25 "Privacy Boundary" bash scripts/acceptance/verify_privacy_boundary.sh
 
 # Step 26
-run_step 26 "Codex Autopilot Feishu" bash scripts/acceptance/verify_codex_autopilot_feishu.sh
+run_step 26 "Sandbox Policy" bash scripts/acceptance/verify_sandbox_policy.sh
 
 # Step 27
-run_step 27 "Codex Autopilot Sandbox" bash scripts/acceptance/verify_codex_autopilot_sandbox.sh
+run_step 27 "Feynman Publishing Engine" bash scripts/acceptance/verify_feynman_engine.sh
+
+# Step 28
+run_step 28 "Public Site Build" bash scripts/acceptance/verify_public_site_build.sh
+
+# Step 29
+run_step 29 "Publish Gate" bash scripts/acceptance/verify_publish_gate.sh
+
+# Step 30
+run_step 30 "Sensitive Scan" bash scripts/acceptance/verify_sensitive_scan.sh
+
+# Step 31
+run_step 31 "Codex Autopilot Queue" bash scripts/acceptance/verify_codex_autopilot_queue.sh
+
+# Step 32
+run_step 32 "Codex Autopilot Checkpoint" bash scripts/acceptance/verify_codex_autopilot_checkpoint.sh
+
+# Step 33
+run_step 33 "Codex Autopilot Rate Limit" bash scripts/acceptance/verify_codex_autopilot_rate_limit.sh
+
+# Step 34
+run_step 34 "Codex Autopilot Feishu" bash scripts/acceptance/verify_codex_autopilot_feishu.sh
+
+# Step 35
+run_step 35 "Codex Autopilot Sandbox" bash scripts/acceptance/verify_codex_autopilot_sandbox.sh
 
 echo ""
 echo "========================================"

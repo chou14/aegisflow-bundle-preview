@@ -27,6 +27,13 @@ function routeName() {
   if (route.includes('/team')) return 'teamops';
   if (route.endsWith('/components')) return 'components';
   if (route.endsWith('/feishu')) return 'feishu';
+  if (route.includes('/botops/inbox')) return 'botops-inbox';
+  if (route.includes('/botops/commands')) return 'botops-commands';
+  if (route.includes('/botops/consensus')) return 'botops-consensus';
+  if (route.includes('/botops/trends')) return 'botops-trends';
+  if (route.includes('/botops/errors')) return 'botops-errors';
+  if (route.includes('/botops/channels')) return 'botops-channels';
+  if (route.includes('/botops')) return 'botops';
   if (route.includes('/support-agent')) return 'support-agent';
   if (route.includes('/visualization')) return 'visualization';
   return 'overview';
@@ -212,6 +219,94 @@ function renderFeishu(feishu) {
     ['自动运行', yesNo(feishu.autoRun)],
     ['入站路径', feishu.inboundPath]
   ].map(([label, value]) => `<div class="mini-row"><span>${posEscape(label)}</span><strong>${posEscape(value)}</strong></div>`).join('');
+}
+
+/* ---- BotOps ---- */
+
+function botopsCard(entry, kind = 'inbox') {
+  const title = entry.command
+    ? `/${entry.command} ${entry.args || ''}`.trim()
+    : (entry.raw?.text || entry.text || entry.error || entry.title || entry.id || kind);
+  const meta = [
+    entry.platform,
+    entry.status,
+    entry.routing,
+    entry.sourcePath,
+    entry.createdAt ? new Date(entry.createdAt).toLocaleString('zh-CN') : ''
+  ].filter(Boolean).join(' · ');
+  return `
+    <article class="pos-reading-card">
+      <div class="dock-title-row">
+        <strong>${posEscape(String(title).slice(0, 140))}</strong>
+        <span class="status-chip ${entry.status === 'failed' ? 'closed' : entry.status === 'pending' ? 'awaiting-human' : 'consensus'}">${posEscape(entry.status || kind)}</span>
+      </div>
+      <div class="field-hint">${posEscape(meta)}</div>
+    </article>
+  `;
+}
+
+function renderBotOps(botops) {
+  const status = posQs('botops-status');
+  if (!status) return;
+  const counts = botops?.counts || {};
+  status.innerHTML = [
+    `<div class="mini-row"><span>今日消息</span><strong>${counts.todayMessages || 0}</strong></div>`,
+    `<div class="mini-row"><span>今日命令</span><strong>${counts.todayCommands || 0}</strong></div>`,
+    `<div class="mini-row"><span>今日错误</span><strong>${counts.todayErrors || 0}</strong></div>`,
+    `<div class="mini-row"><span>微信待确认</span><strong>${counts.pendingWechat || 0}</strong></div>`,
+    `<div class="mini-row"><span>No Fallback</span><strong>${yesNo(botops?.policy?.noFallback)}</strong></div>`
+  ].join('');
+  const inbox = posQs('botops-inbox-list');
+  if (inbox) {
+    const latest = botops?.latestInbox || [];
+    inbox.innerHTML = latest.length ? latest.map((entry) => botopsCard(entry, 'inbox')).join('') : '<div class="field-hint">暂无 Bot Inbox 消息。</div>';
+  }
+  const errors = posQs('botops-error-list');
+  if (errors) {
+    const latestErrors = botops?.latestErrors || [];
+    errors.innerHTML = latestErrors.length ? latestErrors.map((entry) => botopsCard(entry, 'error')).join('') : '<div class="field-hint">暂无 BotOps 错误。</div>';
+  }
+  const channels = posQs('botops-channel-list');
+  if (channels) {
+    const list = botops?.channels || [];
+    channels.innerHTML = list.length
+      ? list.map((name) => `<div class="mini-row"><span>${posEscape(name)}</span><strong>active</strong></div>`).join('')
+      : '<div class="field-hint">暂无活跃 channel。</div>';
+  }
+}
+
+async function renderBotOpsRoute(route) {
+  if (!route.startsWith('botops')) return;
+  try {
+    const [status, inbox, commands, errors, consensus] = await Promise.all([
+      fetchJson('/api/personal-os/botops/status'),
+      fetchJson('/api/personal-os/botops/inbox?limit=20'),
+      fetchJson('/api/personal-os/botops/commands?limit=20'),
+      fetchJson('/api/personal-os/botops/errors?limit=20'),
+      fetchJson('/api/personal-os/botops/consensus?limit=20')
+    ]);
+    renderBotOps({
+      ...status,
+      latestInbox: route === 'botops-commands' ? commands.commands : inbox.inbox,
+      latestErrors: errors.errors
+    });
+    const consensusList = posQs('botops-consensus-list');
+    if (consensusList) {
+      consensusList.innerHTML = (consensus.jobs || []).length
+        ? (consensus.jobs || []).map((job) => botopsCard({
+          id: job.id,
+          raw: { text: job.question },
+          status: job.status,
+          routing: job.reportPath || job.code,
+          createdAt: job.createdAt,
+          sourcePath: job.reportPath
+        }, 'consensus')).join('')
+        : '<div class="field-hint">暂无共识任务。</div>';
+    }
+  } catch (error) {
+    const errors = posQs('botops-error-list');
+    if (errors) errors.innerHTML = `<div class="field-hint">BotOps 加载失败：${posEscape(String(error.message || error).slice(0, 240))}</div>`;
+  }
 }
 
 /* ---- 学习进度 ---- */
@@ -603,7 +698,7 @@ function toggleSupportDrawer() {
 }
 
 const ROUTE_PANEL_MAP = {
-  overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
+  overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'botops-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
   'daily-reading': ['daily-reading-panel', 'recent-kb-panel'],
   knowledge: ['knowledge-stats-panel', 'recent-kb-panel', 'daily-reading-panel'],
   learning: ['learning-panel', 'learning-roadmap-panel', 'skills-registry-panel'],
@@ -614,6 +709,13 @@ const ROUTE_PANEL_MAP = {
   teamops: ['teamops-panel', 'scheduler-panel'],
   components: ['components-panel', 'daily-reading-panel', 'skills-registry-panel'],
   feishu: ['feishu-panel', 'teamops-panel', 'scheduler-panel'],
+  botops: ['botops-panel', 'botops-inbox-panel', 'botops-consensus-panel', 'botops-errors-panel', 'botops-channels-panel'],
+  'botops-inbox': ['botops-panel', 'botops-inbox-panel', 'botops-channels-panel'],
+  'botops-commands': ['botops-panel', 'botops-inbox-panel'],
+  'botops-consensus': ['botops-panel', 'botops-consensus-panel'],
+  'botops-trends': ['botops-panel', 'botops-inbox-panel', 'botops-channels-panel'],
+  'botops-errors': ['botops-panel', 'botops-errors-panel'],
+  'botops-channels': ['botops-panel', 'botops-channels-panel'],
   'support-agent': ['daily-reading-panel', 'components-panel', 'feishu-panel', 'scheduler-panel'],
   visualization: ['visualization-panel', 'daily-reading-panel']
 };
@@ -648,6 +750,7 @@ async function refreshDashboard() {
     renderOverview(data);
     renderCards(data.latest || []);
     renderFeishu(data.feishu || {});
+    renderBotOps(data.botops || {});
     renderLearning(data.learning || {});
     renderProductLoop(data.productLoop || {});
     renderFeynman(data.feynman || {});
@@ -662,6 +765,9 @@ async function refreshDashboard() {
     // 可视化页面
     if (route === 'visualization') {
       await renderVisualization();
+    }
+    if (route.startsWith('botops')) {
+      await renderBotOpsRoute(route);
     }
 
     posQs('pos-run-status').textContent = `${route === 'overview' ? '总览' : route} · 最新刷新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;

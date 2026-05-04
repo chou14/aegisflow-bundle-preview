@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/schemas/TrendItem.schema.json",
+  "title": "TrendItem",
+  "type": "object",
+  "required": ["id", "source", "title", "url", "status", "publish"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string" },
+    "source": {
+      "type": "string",
+      "enum": ["trendshift", "github-trending", "github-daily", "manual", "x"]
+    },
+    "title": { "type": "string" },
+    "url": { "type": "string" },
+    "repo": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["pending", "queued", "processed", "failed", "rejected"]
+    },
+    "publish": { "const": false }
+  }
+}

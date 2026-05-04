@@ -15,6 +15,8 @@ const { FeynmanPublishingEngine } = require('./packages/feynman-publishing');
 const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
 const providerResolver = require('./packages/model-router/provider-resolver');
 const visualizationWorker = require('./apps/worker-visualization');
+const botopsWorker = require('./apps/worker-botops');
+const consensusEngine = require('./packages/consensus-engine');
 
 const app = express();
 const server = http.createServer(app);
@@ -2868,6 +2870,187 @@ app.get('/api/personal-os/feishu/status', (_req, res) => {
   });
 });
 
+/* ---- Passive BotOps + Consensus KnowledgeOps ---- */
+
+app.post('/api/bot/inbox', (req, res) => {
+  try {
+    const result = botopsWorker.handleInbox(ROOT, req.body || {});
+    writePersonalOsDiagnostic('botops.inbox', 'accepted', requestDiagnostics(req, {
+      eventId: result.eventId,
+      status: result.status,
+      path: result.path,
+      extractedItems: result.extractedItems.length
+    }));
+    res.json(result);
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.inbox', 'error', requestDiagnostics(req, {
+      botopsError: error.botopsError || null
+    }), error);
+    res.status(400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'BOT_INBOX_FAILED',
+      details: error.botopsError || null
+    });
+  }
+});
+
+app.post('/api/bot/command', async (req, res) => {
+  try {
+    const commandText = String(req.body?.text || req.body?.raw || '').trim();
+    const commandName = String(req.body?.command || '').replace(/^\//, '').trim().toLowerCase();
+    const routeResult = botopsWorker.handleCommand(ROOT, {
+      ...(req.body || {}),
+      text: commandText,
+      command: commandName || req.body?.command,
+      dryRun: req.body?.dryRun !== false
+    });
+    const command = routeResult.command;
+    let execution = null;
+
+    if (command.command === 'status') {
+      execution = botopsWorker.botStatus(ROOT);
+    } else if (command.command === 'trend') {
+      execution = botopsWorker.runTrend(ROOT, {
+        source: req.body?.source || command.args || 'trendshift',
+        dryRun: req.body?.dryRun !== false
+      });
+    } else if (command.command === 'consensus' && (req.body?.run === true || req.body?.dryRun === true || req.body?.mock === true)) {
+      execution = await consensusEngine.runAndWriteConsensus(ROOT, {
+        question: command.args || req.body?.question,
+        sourceEventId: req.body?.sourceEventId || '',
+        mock: req.body?.mock === true || req.body?.dryRun !== false,
+        dryRun: req.body?.dryRun !== false
+      });
+    }
+
+    writePersonalOsDiagnostic('botops.command', 'accepted', requestDiagnostics(req, {
+      command: command.command,
+      routing: command.routing,
+      dryRun: command.status === 'dry_run'
+    }));
+    res.json({
+      ...routeResult,
+      execution,
+      publish: false
+    });
+  } catch (error) {
+    const failure = error.failure || null;
+    writePersonalOsDiagnostic('botops.command', 'error', requestDiagnostics(req, {
+      failure
+    }), error);
+    res.status(error.code === 'CONSENSUS_PROFILE_NOT_READY' ? 422 : 400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'BOT_COMMAND_FAILED',
+      failure
+    });
+  }
+});
+
+app.post('/api/bot/trend/run', (req, res) => {
+  try {
+    const result = botopsWorker.runTrend(ROOT, {
+      source: req.body?.source || 'trendshift',
+      dryRun: req.body?.dryRun === true
+    });
+    writePersonalOsDiagnostic('botops.trend', 'run-ok', requestDiagnostics(req, {
+      source: result.source,
+      dryRun: result.dryRun,
+      items: result.items.length
+    }));
+    res.json(result);
+  } catch (error) {
+    botopsWorker.recordError(ROOT, error, { endpoint: '/api/bot/trend/run', source: req.body?.source });
+    writePersonalOsDiagnostic('botops.trend', 'run-error', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), code: error.code || 'BOT_TREND_FAILED' });
+  }
+});
+
+app.get('/api/bot/trend/latest', (req, res) => {
+  res.json({
+    ok: true,
+    items: botopsWorker.listInbox(ROOT, {
+      platform: req.query.platform || 'trendshift',
+      limit: req.query.limit || 30
+    })
+  });
+});
+
+app.post('/api/consensus/run', async (req, res) => {
+  try {
+    const result = await consensusEngine.runAndWriteConsensus(ROOT, {
+      question: req.body?.question || req.body?.prompt,
+      sourceEventId: req.body?.sourceEventId || '',
+      profile: req.body?.profile || 'default',
+      mock: req.body?.mock === true,
+      dryRun: req.body?.dryRun === true,
+      requestTimeoutMs: req.body?.requestTimeoutMs || 90000,
+      maxRetries: req.body?.maxRetries || 0
+    });
+    writePersonalOsDiagnostic('consensus', 'completed', requestDiagnostics(req, {
+      reportPath: result.reportPath,
+      jobId: result.job?.id
+    }));
+    res.json(result);
+  } catch (error) {
+    const failure = error.failure || null;
+    writePersonalOsDiagnostic('consensus', 'failed', requestDiagnostics(req, {
+      failure
+    }), error);
+    res.status(error.code === 'CONSENSUS_PROFILE_NOT_READY' ? 422 : 400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'CONSENSUS_FAILED',
+      failure
+    });
+  }
+});
+
+app.get('/api/consensus/jobs/:id', (req, res) => {
+  const job = consensusEngine.getConsensusJob(ROOT, req.params.id);
+  if (!job) {
+    res.status(404).json({ ok: false, error: 'consensus job not found' });
+    return;
+  }
+  res.json({ ok: true, job });
+});
+
+app.get('/api/personal-os/botops/status', (_req, res) => {
+  res.json(botopsWorker.botStatus(ROOT));
+});
+
+app.get('/api/personal-os/botops/inbox', (req, res) => {
+  res.json({
+    ok: true,
+    inbox: botopsWorker.listInbox(ROOT, {
+      platform: req.query.platform,
+      limit: req.query.limit || 50
+    })
+  });
+});
+
+app.get('/api/personal-os/botops/errors', (req, res) => {
+  res.json({
+    ok: true,
+    errors: botopsWorker.listErrors(ROOT, { limit: req.query.limit || 50 })
+  });
+});
+
+app.get('/api/personal-os/botops/commands', (req, res) => {
+  res.json({
+    ok: true,
+    commands: botopsWorker.listCommands(ROOT, { limit: req.query.limit || 50 })
+  });
+});
+
+app.get('/api/personal-os/botops/consensus', (req, res) => {
+  res.json({
+    ok: true,
+    jobs: consensusEngine.listConsensusJobs(ROOT, req.query.limit || 50)
+  });
+});
+
 /* ---- Product Loop Engine ---- */
 
 app.post('/api/product-loop/state/manual', (req, res) => {
@@ -3970,7 +4153,8 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
     },
     deviceAdapters: listAdapters({ root: ROOT }),
     knowledgeBase: knowledgeStats,
-    scheduler
+    scheduler,
+    botops: botopsWorker.botStatus(ROOT)
   });
 });
 
@@ -4390,6 +4574,13 @@ app.get([
   '/personal-os/components',
   '/personal-os/factory',
   '/personal-os/feishu',
+  '/personal-os/botops',
+  '/personal-os/botops/inbox',
+  '/personal-os/botops/commands',
+  '/personal-os/botops/consensus',
+  '/personal-os/botops/trends',
+  '/personal-os/botops/errors',
+  '/personal-os/botops/channels',
   '/personal-os/support-agent',
   '/personal-os/visualization',
   '/personal-os/visualization/render',

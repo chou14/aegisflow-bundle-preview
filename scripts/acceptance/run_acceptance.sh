@@ -29,6 +29,14 @@ for item in \
   "retrieval:bash scripts/acceptance/verify_retrieval.sh" \
   "openviking:bash scripts/acceptance/verify_openviking_sync.sh" \
   "engineering_decomposition:bash scripts/acceptance/verify_engineering_decomposition.sh" \
+  "no_fallback_gate:bash scripts/acceptance/verify_no_fallback_gate.sh" \
+  "botops_inbox:bash scripts/acceptance/verify_bot_inbox.sh" \
+  "astrbot_bridge:bash scripts/acceptance/verify_astrbot_bridge.sh" \
+  "botops_commands:bash scripts/acceptance/verify_bot_commands.sh" \
+  "consensus_engine:bash scripts/acceptance/verify_consensus_engine.sh" \
+  "trend_sources:bash scripts/acceptance/verify_trend_sources.sh" \
+  "wechat_pending:bash scripts/acceptance/verify_wechat_pending.sh" \
+  "feishu_cli_sidecar:bash scripts/acceptance/verify_feishu_cli_sidecar.sh" \
   "product_loop:bash scripts/acceptance/verify_product_loop.sh" \
   "learning_roadmap:bash scripts/acceptance/verify_learning_roadmap.sh" \
   "teamops_dashboard:bash scripts/acceptance/verify_teamops_dashboard.sh" \
@@ -74,6 +82,8 @@ done
     echo "| Retrieval | PASS | search index and context bundle checks passed |"
     echo "| OpenViking adapter | PASS | local adapter resources generated |"
     echo "| Product Loop | PASS | state/recommendation/feedback/weekly strategy checks passed |"
+    echo "| Passive BotOps | PASS | no-fallback gate, inbox, commands, AstrBot bridge, trend dry-run, WeChat pending and Feishu CLI sidecar checks passed |"
+    echo "| Consensus KnowledgeOps | PASS | strict missing-provider failure and mock report generation checks passed |"
     echo "| Learning Roadmap | PASS | personal/team roadmap, Mermaid progress, skill and tutor checks passed |"
     echo "| TeamOps | PASS | dashboard, cards, risks, commands and learning candidates passed |"
     echo "| Device Adapters | PASS | adapter registry and manual normalization passed |"

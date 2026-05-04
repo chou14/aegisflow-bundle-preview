@@ -131,52 +131,27 @@ else
   check "dry-run 模式返回 ok=true" FAIL "$(echo $DRY_RUN_OUTPUT | head -c 500)"
 fi
 
-# --- 4. Fallback 模式（无 API key 时） ---
-echo "--- Fallback 模式 ---"
+# --- 4. No-Fallback 门禁 ---
+echo "--- No-Fallback 门禁 ---"
 
-# 注意：这个测试不设置 GITHUB_TOKEN，依赖 GitHub API 的匿名访问限制。
-# 网络不可用时必须可判定退出，不能让汇总验收无期限挂起。
-FALLBACK_TMP="$(mktemp)"
-node "$ROOT/scripts/ingest/run-ingest.js" \
-  --url "https://github.com/volcengine/OpenViking" \
-  --mode engineering-decomposition >"$FALLBACK_TMP" 2>&1 &
-FALLBACK_PID=$!
-FALLBACK_TIMED_OUT=0
-for _ in $(seq 1 30); do
-  if ! kill -0 "$FALLBACK_PID" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-if kill -0 "$FALLBACK_PID" >/dev/null 2>&1; then
-  FALLBACK_TIMED_OUT=1
-  kill "$FALLBACK_PID" >/dev/null 2>&1 || true
-  wait "$FALLBACK_PID" 2>/dev/null || true
-  echo '{"analysisMode":"failed","error":"GitHub evidence collection timed out in acceptance"}' >>"$FALLBACK_TMP"
+NO_FALLBACK_OUTPUT=$(node - <<'NODE'
+const gate = require('./packages/ingest/quality-gate');
+const result = gate.validateDecomposition({}, {}, { analysisMode: 'fallback_template' });
+console.log(JSON.stringify(result));
+process.exit(result.ok ? 1 : 0);
+NODE
+) || true
+
+if echo "$NO_FALLBACK_OUTPUT" | grep -q 'analysis_mode=fallback_template'; then
+  check "fallback_template 被质量闸门拒绝" PASS
 else
-  wait "$FALLBACK_PID" 2>/dev/null || true
+  check "fallback_template 被质量闸门拒绝" FAIL "$(echo "$NO_FALLBACK_OUTPUT" | head -c 300)"
 fi
-FALLBACK_OUTPUT="$(cat "$FALLBACK_TMP")"
-rm -f "$FALLBACK_TMP"
 
-echo "Fallback output excerpt: $(echo $FALLBACK_OUTPUT | head -c 300)"
-
-if echo "$FALLBACK_OUTPUT" | grep -q '"analysisMode"'; then
-  if echo "$FALLBACK_OUTPUT" | grep -q '"fallback_template"'; then
-    check "fallback 模式 analysisMode=fallback_template" PASS
-  elif echo "$FALLBACK_OUTPUT" | grep -q '"llm"'; then
-    check "检测到 API key，跳过 fallback 测试" PASS "实际使用 llm 模式"
-  elif echo "$FALLBACK_OUTPUT" | grep -q '"failed"'; then
-    if [ "$FALLBACK_TIMED_OUT" = "1" ]; then
-      check "GitHub API 不可用，fallback 测试无法完成" PASS "网络超时，验收按不可用处理"
-    else
-      check "GitHub API 不可用，fallback 测试无法完成" PASS "API 限流或网络问题"
-    fi
-  else
-    check "fallback 模式 analysisMode=fallback_template" FAIL "$(echo $FALLBACK_OUTPUT | head -c 300)"
-  fi
+if grep -q "AEGISFLOW_ALLOW_DEV_FALLBACK: '0'" "$ROOT/server.js" && grep -q "AEGISFLOW_STRICT_NO_FALLBACK: '1'" "$ROOT/server.js"; then
+  check "API 强制 strict no fallback" PASS
 else
-  check "fallback 模式有有效输出" FAIL "$(echo $FALLBACK_OUTPUT | head -c 300)"
+  check "API 强制 strict no fallback" FAIL
 fi
 
 # --- 5. 检查生成的 Markdown 文件 ---
@@ -247,7 +222,7 @@ if [ -f "$CARD_FILE" ]; then
     check "publish 为 false" FAIL
   fi
 else
-  # 卡片可能由 fallback 测试生成在其他路径
+  # 卡片可能由历史 LLM 测试生成在其他路径
   FOUND_CARD=$(find "$ROOT/knowledge/daily-reading/repo-cards/" -name "*openviking*" -o -name "*volcengine*" 2>/dev/null | head -1)
   if [ -n "$FOUND_CARD" ]; then
     check "OpenViking 拆解卡片存在（非标准命名）" PASS "路径: $FOUND_CARD"
@@ -342,8 +317,8 @@ cat >> "$REPORT" <<EOF
 ## 测试说明
 
 1. dry-run 模式：不调用任何外部 API，只验证代码逻辑。
-2. fallback 模式：无 API key 时使用 evidence-based 模板生成低质量卡片。
-3. LLM 模式：有 API key 时调用 LLM 做真正的工程拆解。
+2. no-fallback 模式：无 API key 或 LLM 失败时返回错误，不生成低质量卡片。
+3. LLM 模式：有 API key 时调用 LLM 做真正的工程拆解，并通过质量门禁后才能写卡。
 4. Markdown 输出必须包含：问题、组件、思想、Mermaid、可迁移价值、不确定点、analysis_mode/quality/profile。
 5. 失败的检查项需要逐一排查代码逻辑。
 EOF

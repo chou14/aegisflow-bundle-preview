@@ -25,7 +25,7 @@ This matrix separates deterministic MVP checks from planned external service che
 | P2.4 | GitHub URL 工程拆解 | `node scripts/ingest/run-ingest.js --url https://github.com/... --mode engineering-decomposition` | 生成工程组件、思想、Mermaid DAG、可迁移价值等 |
 | P2.5 | 拆解结果可视化入口与可诊断错误 | `bash scripts/acceptance/verify_ingest.sh` | 前端提供拆解弹窗入口，API 对子进程超时/退出返回明确上下文而非静默 stderr |
 | P2.6 | 拆解参数与异常日志可追溯 | `bash scripts/acceptance/verify_ingest.sh` | server/API/CLI 将 url/mode/profile/timeout/退出码/stdout/stderr 摘要写入 `runtime/logs/personal-os/*.jsonl`，失败响应包含 `diagnosticId` |
-| P2.7 | 拆解中过程预览 | `bash scripts/acceptance/verify_ingest.sh` | 每次拆解生成 `clientTraceId`，前端提供“拆解过程”预览按钮，`/api/personal-os/ingest-trace` 可返回本次采集、模型请求、fallback、写卡片和异常链路日志 |
+| P2.7 | 拆解中过程预览 | `bash scripts/acceptance/verify_ingest.sh` | 每次拆解生成 `clientTraceId`，前端提供“拆解过程”预览按钮，`/api/personal-os/ingest-trace` 可返回本次采集、模型请求、质量门禁、写卡片和异常链路日志 |
 
 ## C. Personal OS Phase 1 — Feishu Remote
 
@@ -35,6 +35,19 @@ This matrix separates deterministic MVP checks from planned external service che
 | P3.2 | 飞书 Events 端点 | 同上 | `POST /api/feishu/events` challenge 验证可用 |
 | P3.3 | 飞书推送脚本 | 同上 | `scripts/daily-reading/push-feishu.js` 存在 |
 | P3.4 | 飞书输入处理 | 同上 | server.js 含 `handleFeishuTextInput` 和 `verifyFeishuRequest` |
+
+## C2. Passive BotOps + Consensus KnowledgeOps
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| B0.1 | No-Fallback 质量闸门 | `bash scripts/acceptance/verify_no_fallback_gate.sh` | `analysis_mode=fallback_template` 被拒绝，工程组件默认最低 8 个，server 强制 strict no fallback |
+| B0.2 | Bot Inbox 统一入口 | `bash scripts/acceptance/verify_bot_inbox.sh` | `POST /api/bot/inbox` 写入 `knowledge/inbox/channels/*/*.jsonl`，自动内容 `publish:false`，BotOps 状态 API 可见 |
+| B0.3 | AstrBot 桥接插件 | `bash scripts/acceptance/verify_astrbot_bridge.sh` | `integrations/astrbot/personal-os-bridge` 存在，包含 inbox/command 转发配置，微信默认 disabled + pending |
+| B0.4 | Bot 命令路由 | `bash scripts/acceptance/verify_bot_commands.sh` | `/repo` 路由到 `repo_decomposition`，`/status` 返回 BotOps 状态，命令日志可查询 |
+| B0.5 | 多模型共识 | `bash scripts/acceptance/verify_consensus_engine.sh` | 缺少必需模型 profile 直接失败；mock 模式可生成 `knowledge/outputs/consensus/*.md` 报告 |
+| B0.6 | 趋势源 dry-run | `bash scripts/acceptance/verify_trend_sources.sh` | `POST /api/bot/trend/run` dry-run 写入 TrendShift inbox，latest API 可见 |
+| B0.7 | 微信 pending 边界 | `bash scripts/acceptance/verify_wechat_pending.sh` | `platform=wechat` 默认进入 `knowledge/inbox/pending/*.jsonl`，不自动进入正式知识库 |
+| B0.8 | Feishu CLI Sidecar | `bash scripts/acceptance/verify_feishu_cli_sidecar.sh` | wrapper 脚本存在、可执行、强制 allowlist，dry-run 写入 `runtime/context/feishu-cli/` |
 
 ## D. Engineering Components Knowledge Base
 
@@ -81,12 +94,12 @@ This matrix separates deterministic MVP checks from planned external service che
 |---|---|---|---|
 | H1.1 | 拆解脚本存在 | `bash scripts/acceptance/verify_engineering_decomposition.sh` | run-ingest.js, fetch-repo-evidence.js, build-repo-map.js, provider-resolver.js, prompt, taxonomy 全部存在 |
 | H1.2 | Dry-run 模式可用 | 同上 | `--mode engineering-decomposition --dry-run` 返回 `analysisMode: dry_run` |
-| H1.3 | Fallback 模式可用 | 同上 | 无 API key 时返回 `analysisMode: fallback_template`，生成低质量卡片 |
+| H1.3 | Fallback 模式被拒绝 | `bash scripts/acceptance/verify_no_fallback_gate.sh` | 无 API key 或 LLM 失败时直接返回失败，不生成低质量卡片 |
 | H1.4 | Markdown 卡片章节完整 | 同上 | 包含：问题、工程组件、工程思想、Mermaid DAG、Personal OS 可迁移价值、不确定点 |
 | H1.5 | Frontmatter 标注分析模式 | 同上 | 包含 `analysis_mode`, `analysis_quality`, `model_profile` |
 | H1.6 | 模型配置复用 providers.local.json | 同上 | provider-resolver.js 可读取 providers.local.json 并按 profile 解析 |
 | H1.7 | 组件分类词典存在 | 同上 | taxonomy 包含 ≥8 个类别 |
-| H1.8 | 错误处理不静默 | 同上 | 无效 URL 返回 `ok=false`，LLM 调用失败回退到 fallback |
+| H1.8 | 错误处理不静默 | 同上 | 无效 URL 返回 `ok=false`；LLM 调用失败返回错误、diagnosticId 和质量门禁详情，不回退为假成功 |
 | H1.9 | publish 默认为 false | 同上 | 所有生成的卡片 frontmatter 包含 `publish: false` |
 
 ## I. 权限与安全边界

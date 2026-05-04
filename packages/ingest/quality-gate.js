@@ -5,8 +5,8 @@
  * 失败时调用方必须报错，不得写入 knowledge/daily-reading/repo-cards。
  */
 
-const MIN_COMPONENTS = Number(process.env.AEGISFLOW_MIN_COMPONENTS || 6);
-const MIN_THOUGHTS = Number(process.env.AEGISFLOW_MIN_THOUGHTS || 5);
+const MIN_COMPONENTS = Number(process.env.AEGISFLOW_MIN_COMPONENTS || 8);
+const MIN_THOUGHTS = Number(process.env.AEGISFLOW_MIN_THOUGHTS || 6);
 const MIN_CODEX_FILES = Number(process.env.AEGISFLOW_MIN_CODEX_FILES || 5);
 
 const PLACEHOLDER_PATTERNS = [

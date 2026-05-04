@@ -19,8 +19,8 @@
 2. 所有自然语言字段使用简体中文，JSON key 保持英文。
 3. 禁止只复述 README。必须综合 README、目录结构、package manifest、docs、examples、workflows、关键文件片段。
 4. 每个工程组件必须包含 evidence，证据要指向具体文件、目录、依赖或 README/docs 片段。
-5. 至少输出 6 个 engineering_components。
-6. 至少输出 5 条 engineering_thoughts。
+5. 至少输出 8 个 engineering_components。
+6. 至少输出 6 条 engineering_thoughts。
 7. 必须输出 3 张 Mermaid 图：component_dag、runtime_sequence、data_flow。
 8. codex_deep_read.files_to_read 至少 5 个，优先给相对路径。
 9. 禁止出现“需要 LLM 分析”“未分析”“待补充”“fallback”等占位词。

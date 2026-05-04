@@ -33,6 +33,7 @@
     <a href="/personal-os/team" data-route="/personal-os/team">TeamOps</a>
     <a href="/personal-os/components" data-route="/personal-os/components">工程组件</a>
     <a href="/personal-os/feishu" data-route="/personal-os/feishu">飞书状态</a>
+    <a href="/personal-os/botops" data-route="/personal-os/botops">BotOps</a>
     <a href="/personal-os/support-agent" data-route="/personal-os/support-agent">客服 Agent</a>
     <a href="/personal-os/visualization" data-route="/personal-os/visualization">可视化</a>
   </nav>
@@ -143,6 +144,44 @@
       <article class="pos-panel" id="feishu-panel">
         <div class="dock-title">飞书状态</div>
         <div id="feishu-status" class="mini-stack"></div>
+      </article>
+
+      <!-- BotOps -->
+      <article class="pos-panel" id="botops-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">BotOps 状态</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops">查看</a>
+        </div>
+        <div id="botops-status" class="mini-stack"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-inbox-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Bot Inbox</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/inbox">全部</a>
+        </div>
+        <div id="botops-inbox-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-consensus-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Consensus Jobs</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/consensus">全部</a>
+        </div>
+        <div id="botops-consensus-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-errors-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">BotOps Errors</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/errors">全部</a>
+        </div>
+        <div id="botops-error-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel" id="botops-channels-panel" style="display:none;">
+        <div class="dock-title">BotOps Channels</div>
+        <div id="botops-channel-list" class="mini-stack"></div>
       </article>
 
       <!-- 学习进度 -->

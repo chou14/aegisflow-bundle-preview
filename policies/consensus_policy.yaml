@@ -1,0 +1,22 @@
+consensus_policy:
+  strict_required_models: true
+  allow_partial_consensus: false
+  default_publish: false
+  no_single_model_fallback: true
+
+consensus_profiles:
+  default:
+    participants:
+      - id: grok_product
+        profile: "${GROK_CONSENSUS_PROFILE:-grok_product}"
+        role: "趋势/产品直觉"
+      - id: deepseek_engineering
+        profile: "${DEEPSEEK_CONSENSUS_PROFILE:-deepseek_engineering}"
+        role: "代码结构和工程推理"
+      - id: gpt_architect
+        profile: "${OPENAI_CONSENSUS_PROFILE:-gpt_architect}"
+        role: "架构审查和收敛"
+    judge:
+      id: gpt_architect
+      profile: "${OPENAI_JUDGE_PROFILE:-gpt_architect}"
+      role: "架构裁判和共识收敛"
