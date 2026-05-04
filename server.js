@@ -3329,12 +3329,15 @@ app.post('/api/personal-os/ingest-url', (req, res) => {
   }
   const mode = String(req.body?.mode || 'engineering-decomposition');
   const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
-  const llmTimeoutMs = Math.max(5000, Math.min(180000, Number(req.body?.llmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 60000)));
-  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 0)));
+  const rawLlmTimeoutMs = Number(req.body?.llmTimeoutMs ?? process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS);
+  const llmTimeoutMs = Number.isFinite(rawLlmTimeoutMs) && rawLlmTimeoutMs === 0
+    ? 0
+    : Math.max(5000, Number(rawLlmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 180000));
+  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 1)));
   const requestContext = requestDiagnostics(req, { url, mode, profile, llmTimeoutMs, llmMaxRetries, clientTraceId });
   const requestDiagnosticId = writePersonalOsDiagnostic('ingest-api', 'request-received', requestContext);
   try {
-    const timeoutMs = 240000;
+    const timeoutMs = 600000;
     const childArgs = [
       'scripts/ingest/run-ingest.js',
       '--url', url,
@@ -3400,7 +3403,10 @@ app.post('/api/personal-os/ingest-local-repo', (req, res) => {
   const clientTraceId = normalizeClientTraceId(req.body?.clientTraceId);
   const repoPath = String(req.body?.path || req.body?.repoPath || '').trim();
   const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
-  const llmTimeoutMs = Math.max(5000, Math.min(180000, Number(req.body?.llmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000)));
+  const rawLlmTimeoutMs2 = Number(req.body?.llmTimeoutMs ?? process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS);
+  const llmTimeoutMs = Number.isFinite(rawLlmTimeoutMs2) && rawLlmTimeoutMs2 === 0
+    ? 0
+    : Math.max(5000, Number(rawLlmTimeoutMs2 || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000));
   const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 0)));
   if (!repoPath) {
     const diagnosticId = writePersonalOsDiagnostic('ingest-local-api', 'validation-error', requestDiagnostics(req, { reason: 'path is required', clientTraceId }));

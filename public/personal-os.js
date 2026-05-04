@@ -830,6 +830,143 @@ function openIngestTracePreview(traceId) {
   loadIngestTrace(ingestTraceState.traceId, { poll: true });
 }
 
+/* ---- 拆解参数配置 ---- */
+
+const DEFAULT_INGEST_CONFIG = {
+  llmTimeoutMs: 180000,
+  llmMaxRetries: 1,
+  defaultProfile: 'glm-5.1',
+  defaultMode: 'engineering-decomposition',
+  llmUnlimitedTimeout: false
+};
+
+function loadIngestConfig() {
+  try {
+    const raw = localStorage.getItem('aegisflow_ingest_config');
+    if (!raw) return { ...DEFAULT_INGEST_CONFIG };
+    const parsed = JSON.parse(raw);
+    const llmUnlimitedTimeout = !!parsed.llmUnlimitedTimeout;
+    return {
+      llmTimeoutMs: llmUnlimitedTimeout ? 0 : Math.max(5000, Number(parsed.llmTimeoutMs) || DEFAULT_INGEST_CONFIG.llmTimeoutMs),
+      llmMaxRetries: Math.max(0, Math.min(3, Number(parsed.llmMaxRetries ?? DEFAULT_INGEST_CONFIG.llmMaxRetries))),
+      defaultProfile: String(parsed.defaultProfile || DEFAULT_INGEST_CONFIG.defaultProfile).trim() || DEFAULT_INGEST_CONFIG.defaultProfile,
+      defaultMode: String(parsed.defaultMode || DEFAULT_INGEST_CONFIG.defaultMode).trim() || DEFAULT_INGEST_CONFIG.defaultMode,
+      llmUnlimitedTimeout
+    };
+  } catch (_) {
+    return { ...DEFAULT_INGEST_CONFIG };
+  }
+}
+
+function saveIngestConfig(config) {
+  try {
+    localStorage.setItem('aegisflow_ingest_config', JSON.stringify(config));
+  } catch (_) { /* quota exceeded, ignore */ }
+}
+
+function applyIngestConfigToUI(config) {
+  const profileSelect = posQs('ingest-profile-select');
+  const modeSelect = posQs('ingest-mode-select');
+  if (profileSelect) {
+    const exists = Array.from(profileSelect.options).some((opt) => opt.value === config.defaultProfile);
+    if (exists) profileSelect.value = config.defaultProfile;
+  }
+  if (modeSelect) {
+    const exists = Array.from(modeSelect.options).some((opt) => opt.value === config.defaultMode);
+    if (exists) modeSelect.value = config.defaultMode;
+  }
+}
+
+function renderConfigPanel() {
+  const panel = posQs('support-agent-config');
+  if (!panel) return;
+  const config = loadIngestConfig();
+  const profiles = supportAgentState.diagnostics?.models?.profiles || [];
+  const profileOptions = profiles.length
+    ? profiles.map((p) => `<option value="${posEscape(p.profile)}" ${p.profile === config.defaultProfile ? 'selected' : ''}>${posEscape(p.profile)}${p.enabled ? '' : ' (disabled)'}</option>`).join('')
+    : ['glm-5.1', 'deepseek-v3.2', 'deepseek-v3.2-thinking', 'glm-4.7', 'minimax-m2.1', 'kimi-k2.5', 'glm-5', 'minimax-m2.5', 'minimax-m2.7', 'repo-analyzer', 'engineering-decomposer']
+        .map((p) => `<option value="${p}" ${p === config.defaultProfile ? 'selected' : ''}>${p}</option>`).join('');
+
+  panel.innerHTML = `
+    <div class="config-title">拆解参数配置</div>
+    <div class="ingest-config-grid">
+      <div class="ingest-config-field">
+        <label for="cfg-llm-timeout">LLM 请求超时 (ms)</label>
+        <input id="cfg-llm-timeout" type="number" min="5000" step="5000" value="${config.llmUnlimitedTimeout ? '' : config.llmTimeoutMs}" ${config.llmUnlimitedTimeout ? 'disabled' : ''} />
+        <label class="ingest-config-checkbox"><input id="cfg-llm-unlimited" type="checkbox" ${config.llmUnlimitedTimeout ? 'checked' : ''} /> 不限超时</label>
+      </div>
+      <div class="ingest-config-field">
+        <label for="cfg-llm-retries">最大重试次数</label>
+        <input id="cfg-llm-retries" type="number" min="0" max="3" step="1" value="${config.llmMaxRetries}" />
+      </div>
+      <div class="ingest-config-field">
+        <label for="cfg-default-profile">默认模型 Profile</label>
+        <select id="cfg-default-profile">${profileOptions}</select>
+      </div>
+      <div class="ingest-config-field">
+        <label for="cfg-default-mode">默认拆解模式</label>
+        <select id="cfg-default-mode">
+          <option value="engineering-decomposition" ${config.defaultMode === 'engineering-decomposition' ? 'selected' : ''}>工程拆解</option>
+          <option value="wiki" ${config.defaultMode === 'wiki' ? 'selected' : ''}>Wiki 页面</option>
+        </select>
+      </div>
+    </div>
+    <div class="ingest-config-actions">
+      <button id="cfg-save-btn" class="teal-btn compact-btn" type="button">保存并应用</button>
+      <button id="cfg-reset-btn" class="ghost-btn compact-btn" type="button">恢复默认</button>
+      <span class="save-hint">配置保存在浏览器 localStorage 中</span>
+    </div>
+  `;
+
+  // 不限超时复选框联动：勾选后禁用数字输入，取消勾选后恢复
+  const unlimitedCheckbox = posQs('cfg-llm-unlimited');
+  const timeoutInput = posQs('cfg-llm-timeout');
+  if (unlimitedCheckbox && timeoutInput) {
+    unlimitedCheckbox.addEventListener('change', () => {
+      timeoutInput.disabled = unlimitedCheckbox.checked;
+      if (unlimitedCheckbox.checked) {
+        timeoutInput.value = '';
+      } else if (!timeoutInput.value) {
+        timeoutInput.value = DEFAULT_INGEST_CONFIG.llmTimeoutMs;
+      }
+    });
+  }
+
+  posQs('cfg-save-btn')?.addEventListener('click', () => {
+    const unlimited = posQs('cfg-llm-unlimited')?.checked || false;
+    const newConfig = {
+      llmTimeoutMs: unlimited ? 0 : (Number(posQs('cfg-llm-timeout').value) || DEFAULT_INGEST_CONFIG.llmTimeoutMs),
+      llmMaxRetries: Number(posQs('cfg-llm-retries').value) ?? DEFAULT_INGEST_CONFIG.llmMaxRetries,
+      defaultProfile: posQs('cfg-default-profile').value || DEFAULT_INGEST_CONFIG.defaultProfile,
+      defaultMode: posQs('cfg-default-mode').value || DEFAULT_INGEST_CONFIG.defaultMode,
+      llmUnlimitedTimeout: unlimited
+    };
+    saveIngestConfig(newConfig);
+    applyIngestConfigToUI(newConfig);
+    const timeoutDisplay = newConfig.llmTimeoutMs === 0 ? '不限' : `${(newConfig.llmTimeoutMs / 1000).toFixed(0)}s`;
+    addSupportMessage('agent', `配置已保存：超时 ${timeoutDisplay} · 重试 ${newConfig.llmMaxRetries} 次 · Profile ${newConfig.defaultProfile} · 模式 ${newConfig.defaultMode}`, 'config');
+  });
+
+  posQs('cfg-reset-btn')?.addEventListener('click', () => {
+    saveIngestConfig(DEFAULT_INGEST_CONFIG);
+    applyIngestConfigToUI(DEFAULT_INGEST_CONFIG);
+    renderConfigPanel();
+    addSupportMessage('agent', '配置已恢复为默认值。', 'config');
+  });
+}
+
+function toggleConfigPanel() {
+  const panel = posQs('support-agent-config');
+  if (!panel) return;
+  const isVisible = panel.style.display !== 'none';
+  if (isVisible) {
+    panel.style.display = 'none';
+  } else {
+    panel.style.display = 'block';
+    renderConfigPanel();
+  }
+}
+
 /* ---- URL 拆解 ---- */
 
 async function runIngestUrl() {
@@ -843,6 +980,7 @@ async function runIngestUrl() {
     resultDiv.textContent = '请输入 URL';
     return;
   }
+  const config = loadIngestConfig();
   const clientTraceId = createIngestTraceId();
   button.disabled = true;
   resultDiv.innerHTML = `正在拆解… ${ingestTraceButtonHtml(clientTraceId)}`;
@@ -850,7 +988,14 @@ async function runIngestUrl() {
     const result = await fetchJson('/api/personal-os/ingest-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, mode: modeSelect.value, profile: profileSelect?.value || 'glm-5.1', clientTraceId })
+      body: JSON.stringify({
+        url,
+        mode: modeSelect.value,
+        profile: profileSelect?.value || config.defaultProfile,
+        llmTimeoutMs: config.llmTimeoutMs,
+        llmMaxRetries: config.llmMaxRetries,
+        clientTraceId
+      })
     });
     const cardPath = result.cardPath || result.outputPath || result.ingestedPath || '';
     const traceId = result.clientTraceId || clientTraceId;
@@ -881,6 +1026,7 @@ async function runLocalRepoIngest() {
     resultDiv.textContent = '请输入本地仓库路径';
     return;
   }
+  const config = loadIngestConfig();
   const clientTraceId = createIngestTraceId();
   if (button) button.disabled = true;
   resultDiv.innerHTML = `正在深读本地仓库… ${ingestTraceButtonHtml(clientTraceId)}`;
@@ -888,7 +1034,13 @@ async function runLocalRepoIngest() {
     const result = await fetchJson('/api/personal-os/ingest-local-repo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: repoPath, profile: profileSelect?.value || 'glm-5.1', clientTraceId })
+      body: JSON.stringify({
+        path: repoPath,
+        profile: profileSelect?.value || config.defaultProfile,
+        llmTimeoutMs: config.llmTimeoutMs,
+        llmMaxRetries: config.llmMaxRetries,
+        clientTraceId
+      })
     });
     const cardPath = result.cardPath || result.outputPath || '';
     const traceId = result.clientTraceId || clientTraceId;
@@ -1034,6 +1186,17 @@ if (supportUsageBtn) {
   });
 }
 
+const supportConfigBtn = posQs('support-config-btn');
+if (supportConfigBtn) {
+  supportConfigBtn.addEventListener('click', () => {
+    if (!supportAgentState.diagnostics) {
+      refreshSupportAgent({ announce: false }).then(() => toggleConfigPanel()).catch(() => toggleConfigPanel());
+    } else {
+      toggleConfigPanel();
+    }
+  });
+}
+
 const supportMascot = posQs('support-agent-mascot');
 if (supportMascot) {
   supportMascot.addEventListener('click', () => {
@@ -1064,6 +1227,7 @@ if (supportInput) {
 
 /* ---- 初始化 ---- */
 
+applyIngestConfigToUI(loadIngestConfig());
 refreshDashboard().catch((error) => {
   posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
 });

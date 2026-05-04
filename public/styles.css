@@ -648,6 +648,74 @@ body::before {
   gap: 10px;
 }
 
+/* ---- 拆解参数配置面板（Support Agent 内嵌） ---- */
+.ingest-config-panel {
+  padding: 16px;
+  border: 1px solid rgba(33, 51, 56, 0.12);
+  border-radius: 10px;
+  background: #f9fbfb;
+}
+
+.ingest-config-panel .config-title {
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #213338;
+}
+
+.ingest-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.ingest-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ingest-config-field label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ingest-config-field input,
+.ingest-config-field select {
+  padding: 7px 10px;
+  border: 1px solid rgba(33, 51, 56, 0.16);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: #213338;
+}
+
+.ingest-config-field input:focus,
+.ingest-config-field select:focus {
+  border-color: rgba(43, 111, 255, 0.3);
+  box-shadow: 0 0 0 3px rgba(43, 111, 255, 0.08);
+  outline: none;
+}
+
+.ingest-config-field input[type="number"] {
+  width: 100%;
+}
+
+.ingest-config-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  align-items: center;
+}
+
+.ingest-config-actions .save-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 @keyframes mascotBlink {
   0%, 94%, 100% { transform: scaleY(1); }
   96% { transform: scaleY(0.1); }

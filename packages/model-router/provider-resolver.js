@@ -217,13 +217,19 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
         body: JSON.stringify(body)
       });
       fetchPromise.catch(() => {});
-      const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(new Error(`request-timeout:${requestTimeoutMs}`));
-        }, requestTimeoutMs);
-      });
-      const withTimeout = (promise) => Promise.race([promise, timeoutPromise]);
+
+      // requestTimeoutMs 为 0 时不创建超时 Promise，直接 await fetchPromise
+      const buildTimedPromise = (promise, ms) => {
+        if (!Number.isFinite(ms) || ms <= 0) return promise;
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`request-timeout:${ms}`));
+          }, ms);
+        });
+        return Promise.race([promise, timeoutPromise]);
+      };
+      const withTimeout = (promise) => buildTimedPromise(promise, requestTimeoutMs);
       const response = await withTimeout(fetchPromise);
 
       if (response.status === 429) {

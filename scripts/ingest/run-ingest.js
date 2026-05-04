@@ -32,7 +32,9 @@ const OUTPUT_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
 const REPO_CARDS_DIR = path.join(OUTPUT_DIR, 'repo-cards');
 const INGESTED_DIR = path.join(OUTPUT_DIR, 'ingested');
 const DIAGNOSTIC_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
-const LLM_REQUEST_TIMEOUT_MS = Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000);
+const LLM_REQUEST_TIMEOUT_MS = (process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== undefined && process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== '')
+  ? Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS)
+  : 90000;
 const LLM_MAX_RETRIES = Number(process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES || 1);
 const INGEST_TRACE_ID = String(process.env.AEGISFLOW_INGEST_TRACE_ID || '').trim();
 const ALLOW_DEV_FALLBACK = String(process.env.AEGISFLOW_ALLOW_DEV_FALLBACK || '0') === '1';
@@ -252,7 +254,7 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
       userPrompt,
       {
         maxRetries: Number.isFinite(LLM_MAX_RETRIES) && LLM_MAX_RETRIES >= 0 ? LLM_MAX_RETRIES : 1,
-        requestTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) && LLM_REQUEST_TIMEOUT_MS > 0 ? LLM_REQUEST_TIMEOUT_MS : 90000,
+        requestTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) && LLM_REQUEST_TIMEOUT_MS >= 0 ? LLM_REQUEST_TIMEOUT_MS : 90000,
         temperature: 0.2,
         responseFormat: 'json_object',
         emit: (event, data) => {
@@ -662,7 +664,7 @@ async function runIngest(options = {}) {
     throw new Error('--url or --repo-path is required');
   }
 
-  const isGithub = url.includes('github.com');
+  const isGithub = url ? url.includes('github.com') : false;
   const isDecomp = mode === 'engineering-decomposition';
 
   ensureDir(OUTPUT_DIR);
