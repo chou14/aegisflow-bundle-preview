@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ConsentRecord",
+  "description": "用户同意记录",
+  "type": "object",
+  "required": ["consent_id", "user_id", "data_category", "status", "granted_at"],
+  "properties": {
+    "consent_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "data_category": { "type": "string", "description": "数据类别，如 health / location / behavioral" },
+    "purpose": { "type": "string" },
+    "status": { "type": "string", "enum": ["granted", "withdrawn", "expired", "never_granted"] },
+    "granted_at": { "type": "string", "format": "date-time" },
+    "withdrawn_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" }
+  }
+}

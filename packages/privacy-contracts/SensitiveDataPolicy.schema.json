@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SensitiveDataPolicy",
+  "description": "敏感数据处理策略",
+  "type": "object",
+  "properties": {
+    "encrypt_at_rest": { "type": "boolean", "default": true },
+    "encrypt_in_transit": { "type": "boolean", "default": true },
+    "local_first": { "type": "boolean", "default": true },
+    "anonymize_before_share": { "type": "boolean", "default": true },
+    "separate_consent_required": { "type": "boolean", "default": true },
+    "audit_log_required": { "type": "boolean", "default": true },
+    "deletion_upon_request": { "type": "boolean", "default": true },
+    "max_retention_days": { "type": "number", "default": 90 }
+  }
+}

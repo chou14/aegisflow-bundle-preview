@@ -16,7 +16,15 @@
     "personal-os:backup": "node scripts/personal-os-backup.js",
     "personal-os:restore": "node scripts/personal-os-restore.js",
     "personal-os:export-safe": "node scripts/export-safe-zip.js",
-    "validate:ingest-strict": "node -c scripts/ingest/run-ingest.js && node -c packages/ingest/quality-gate.js && node -c scripts/ingest/local/fetch-local-repo-evidence.js"
+    "validate:ingest-strict": "node -c scripts/ingest/run-ingest.js && node -c packages/ingest/quality-gate.js && node -c scripts/ingest/local/fetch-local-repo-evidence.js",
+    "verify:vps": "bash scripts/acceptance/verify_vps_deploy_files.sh",
+    "verify:healthcheck": "bash scripts/acceptance/verify_healthcheck.sh",
+    "verify:memory-alignment": "bash scripts/acceptance/verify_memory_alignment.sh",
+    "verify:knowledge-integration": "bash scripts/acceptance/verify_knowledge_integration.sh",
+    "verify:markdown-preview": "bash scripts/acceptance/verify_markdown_preview.sh",
+    "verify:dark-mode": "bash scripts/acceptance/verify_dark_mode.sh",
+    "verify:founder-learning": "bash scripts/acceptance/verify_founder_learning_structure.sh && bash scripts/acceptance/verify_founder_learning_import.sh && bash scripts/acceptance/verify_founder_learning_roadmap.sh && bash scripts/acceptance/verify_founder_learning_today.sh && bash scripts/acceptance/verify_founder_learning_privacy.sh",
+    "verify:new-modules": "npm run verify:vps && npm run verify:memory-alignment && npm run verify:knowledge-integration && npm run verify:markdown-preview && npm run verify:dark-mode && npm run verify:founder-learning"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",

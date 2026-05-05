@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Recommendation",
+  "description": "基于用户状态生成的行为建议",
+  "type": "object",
+  "required": ["rec_id", "user_id", "timestamp", "content"],
+  "properties": {
+    "rec_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "content": { "type": "string", "description": "建议内容" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "event_id": { "type": "string" },
+          "feature": { "type": "string" },
+          "state_id": { "type": "string" }
+        }
+      }
+    },
+    "boundary_review": {
+      "type": "object",
+      "description": "是否越过医疗诊断边界",
+      "properties": {
+        "is_medical_claim": { "type": "boolean" },
+        "reviewed_by": { "type": "string" },
+        "result": { "type": "string", "enum": ["pass", "block", "needs_human_review"] }
+      }
+    }
+  }
+}

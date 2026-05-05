@@ -17,6 +17,8 @@ const providerResolver = require('./packages/model-router/provider-resolver');
 const visualizationWorker = require('./apps/worker-visualization');
 const botopsWorker = require('./apps/worker-botops');
 const consensusEngine = require('./packages/consensus-engine');
+const { MemoryAlignmentEngine } = require('./packages/memory-alignment');
+const { KnowledgeIntegrationEngine } = require('./packages/knowledge-integration');
 
 const app = express();
 const server = http.createServer(app);
@@ -45,6 +47,8 @@ const teamOps = new TeamOpsEngine({ root: ROOT });
 const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
 const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
 visualizationWorker.init({ root: ROOT });
+const memoryAlignment = new MemoryAlignmentEngine({ root: ROOT });
+const knowledgeIntegration = new KnowledgeIntegrationEngine({ root: ROOT });
 
 const runtime = {
   runners: new Set(),
@@ -2821,6 +2825,373 @@ app.get('/api/state', (_req, res) => {
   });
 });
 
+// ============================================================
+// 健康检查与系统状态
+// ============================================================
+
+app.get('/healthz', (_req, res) => {
+  const knowledgeWritable = checkDirWritable(path.join(ROOT, 'knowledge'));
+  const runtimeWritable = checkDirWritable(path.join(ROOT, 'runtime'));
+  res.json({
+    status: 'ok',
+    version: 'personal-os-v0',
+    uptime: process.uptime(),
+    knowledgeRootWritable: knowledgeWritable,
+    runtimeWritable: runtimeWritable,
+    strictNoFallback: process.env.AEGISFLOW_STRICT_NO_FALLBACK === '1',
+    schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
+    krokiReachable: true
+  });
+});
+
+app.get('/api/system/status', (_req, res) => {
+  res.json({
+    status: 'ok',
+    version: 'personal-os-v0',
+    nodeVersion: process.version,
+    pid: process.pid,
+    uptime: process.uptime(),
+    memory: process.memoryUsage(),
+    knowledgeRootWritable: checkDirWritable(path.join(ROOT, 'knowledge')),
+    runtimeWritable: checkDirWritable(path.join(ROOT, 'runtime')),
+    env: process.env.NODE_ENV || 'development',
+    port: PORT
+  });
+});
+
+app.get('/api/system/deployment', (_req, res) => {
+  const deployDir = path.join(ROOT, 'deploy', 'vps');
+  res.json({
+    dockerComposeExists: fs.existsSync(path.join(deployDir, 'docker-compose.yml')),
+    caddyfileExists: fs.existsSync(path.join(deployDir, 'Caddyfile')),
+    envExists: fs.existsSync(path.join(deployDir, '.env')) || fs.existsSync(path.join(deployDir, '.env.example')),
+    systemdExists: fs.existsSync(path.join(deployDir, 'systemd', 'aegisflow.service')),
+    projectRoot: ROOT
+  });
+});
+
+app.get('/api/system/scheduler', (_req, res) => {
+  const schedulerDir = path.join(ROOT, 'runtime', 'logs', 'personal-os');
+  let lastDailyReadingAt = null;
+  try {
+    const files = fs.readdirSync(schedulerDir).filter(f => f.startsWith('daily-reading'));
+    if (files.length > 0) {
+      const latest = files.sort().pop();
+      const stat = fs.statSync(path.join(schedulerDir, latest));
+      lastDailyReadingAt = stat.mtime.toISOString();
+    }
+  } catch (_) {}
+
+  res.json({
+    schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
+    dailyReadingCron: process.env.DAILY_READING_CRON || '0 9 * * *',
+    weeklyReviewCron: process.env.WEEKLY_REVIEW_CRON || '0 21 * * 0',
+    lastDailyReadingAt,
+    dailyReadingCardCount: readDailyReadingCards(999).length
+  });
+});
+
+function checkDirWritable(dirPath) {
+  try {
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// ============================================================
+// Markdown 预览 API
+// ============================================================
+
+app.get('/api/markdown/file', (req, res) => {
+  try {
+    const filePath = req.query.path;
+    if (!filePath) {
+      res.status(400).json({ error: '缺少 path 参数' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, filePath);
+    if (!absolutePath.startsWith(ROOT)) {
+      res.status(403).json({ error: '路径越权' });
+      return;
+    }
+    if (!fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+
+    // 解析 frontmatter
+    let frontmatter = {};
+    let markdown = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {
+        frontmatter = { raw: fmMatch[1] };
+      }
+      markdown = raw.slice(fmMatch[0].length).trim();
+    }
+
+    // 提取 Mermaid 代码块
+    const mermaidBlocks = [];
+    const mermaidRegex = /```mermaid\n([\s\S]*?)```/g;
+    let match;
+    let mmdIndex = 0;
+    while ((match = mermaidRegex.exec(markdown)) !== null) {
+      mermaidBlocks.push({
+        id: `mmd-${mmdIndex++}`,
+        code: match[1].trim()
+      });
+    }
+
+    res.json({
+      path: filePath,
+      frontmatter,
+      markdown,
+      mermaidBlocks
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+// ============================================================
+// Memory Alignment API
+// ============================================================
+
+app.post('/api/memory/align-card', (req, res) => {
+  try {
+    const { path: cardPath } = req.body;
+    if (!cardPath) {
+      res.status(400).json({ error: '缺少 path 字段' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, cardPath);
+    if (!absolutePath.startsWith(ROOT) || !fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '卡片文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+    let frontmatter = {};
+    let content = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {}
+      content = raw.slice(fmMatch[0].length).trim();
+    }
+
+    const sourceCard = {
+      path: cardPath,
+      content,
+      frontmatter,
+      title: frontmatter.title || path.basename(cardPath, '.md')
+    };
+
+    const result = memoryAlignment.align(sourceCard);
+
+    res.json({
+      ok: true,
+      deltaPath: result.writtenPath,
+      results: {
+        existingKnowledgeCount: (result.results.existingKnowledge || []).length,
+        newKnowledgeCount: (result.results.newKnowledge || []).length,
+        duplicatesCount: (result.results.duplicates || []).length,
+        conflictsCount: (result.results.conflicts || []).length,
+        gapsCount: (result.results.gaps || []).length,
+        archiveSuggestionsCount: (result.results.archiveSuggestions || []).length
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/memory/deltas', (req, res) => {
+  try {
+    const deltaDir = path.join(ROOT, 'knowledge', 'memory', 'deltas');
+    fs.mkdirSync(deltaDir, { recursive: true });
+    const files = fs.readdirSync(deltaDir)
+      .filter(f => f.endsWith('.md'))
+      .sort()
+      .reverse()
+      .slice(0, Number(req.query.limit || 20));
+
+    const deltas = files.map(f => {
+      const filePath = path.join(deltaDir, f);
+      const raw = fs.readFileSync(filePath, 'utf8');
+      let frontmatter = {};
+      const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+      if (fmMatch) {
+        try {
+          const yaml = require('yaml');
+          frontmatter = yaml.parse(fmMatch[1]) || {};
+        } catch (_) {}
+      }
+      return {
+        path: `knowledge/memory/deltas/${f}`,
+        title: frontmatter.title || f,
+        status: frontmatter.status || 'inbox',
+        created: frontmatter.created || ''
+      };
+    });
+
+    res.json({ deltas, total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/memory/conflicts', (req, res) => {
+  try {
+    const conflictsDir = path.join(ROOT, 'knowledge', 'memory', 'conflicts');
+    fs.mkdirSync(conflictsDir, { recursive: true });
+    const files = fs.readdirSync(conflictsDir).filter(f => f.endsWith('.md'));
+    res.json({ conflicts: files.map(f => `knowledge/memory/conflicts/${f}`), total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+// ============================================================
+// Knowledge Integration API
+// ============================================================
+
+app.post('/api/knowledge/integrate-card', (req, res) => {
+  try {
+    const { path: cardPath } = req.body;
+    if (!cardPath) {
+      res.status(400).json({ error: '缺少 path 字段' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, cardPath);
+    if (!absolutePath.startsWith(ROOT) || !fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '卡片文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+    let frontmatter = {};
+    let content = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {}
+      content = raw.slice(fmMatch[0].length).trim();
+    }
+
+    const sourceCard = {
+      path: cardPath,
+      content,
+      frontmatter,
+      title: frontmatter.title || path.basename(cardPath, '.md')
+    };
+
+    const result = knowledgeIntegration.integrate(sourceCard);
+
+    res.json({
+      ok: true,
+      classification: result.classification,
+      reportPath: result.writtenPath
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/integration-reports', (req, res) => {
+  try {
+    const reportDir = path.join(ROOT, 'knowledge', 'integration-reports');
+    fs.mkdirSync(reportDir, { recursive: true });
+    const files = fs.readdirSync(reportDir)
+      .filter(f => f.endsWith('.md'))
+      .sort()
+      .reverse()
+      .slice(0, Number(req.query.limit || 20));
+
+    const reports = files.map(f => ({
+      path: `knowledge/integration-reports/${f}`,
+      filename: f,
+      createdAt: (() => { try { return fs.statSync(path.join(reportDir, f)).birthtime.toISOString(); } catch (_) { return ''; } })()
+    }));
+
+    res.json({ reports, total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/components/:name', (req, res) => {
+  try {
+    const compDir = path.join(ROOT, 'knowledge', 'engineering-components', req.params.name);
+    if (!fs.existsSync(compDir)) {
+      res.status(404).json({ error: '组件目录不存在' });
+      return;
+    }
+
+    const files = fs.readdirSync(compDir).filter(f => f.endsWith('.md'));
+    const readmeContent = (() => {
+      try { return fs.readFileSync(path.join(compDir, 'README.md'), 'utf8'); } catch (_) { return ''; }
+    })();
+    const reposContent = (() => {
+      try { return fs.readFileSync(path.join(compDir, 'related-repos.md'), 'utf8'); } catch (_) { return ''; }
+    })();
+
+    res.json({
+      name: req.params.name,
+      files,
+      readme: readmeContent,
+      relatedRepos: reposContent
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/concepts/:name', (req, res) => {
+  try {
+    const conceptDir = path.join(ROOT, 'knowledge', 'concepts', req.params.name);
+    if (!fs.existsSync(conceptDir)) {
+      res.status(404).json({ error: '概念目录不存在' });
+      return;
+    }
+
+    const files = fs.readdirSync(conceptDir).filter(f => f.endsWith('.md'));
+    const conceptFile = `${req.params.name}.md`;
+    const conceptContent = (() => {
+      try { return fs.readFileSync(path.join(conceptDir, conceptFile), 'utf8'); } catch (_) { return ''; }
+    })();
+
+    // 检查 suggestions
+    const suggestionsDir = path.join(conceptDir, '.suggestions');
+    const suggestions = (() => {
+      try { return fs.readdirSync(suggestionsDir).filter(f => f.endsWith('.md')); } catch (_) { return []; }
+    })();
+
+    res.json({
+      name: req.params.name,
+      files,
+      content: conceptContent,
+      suggestions: suggestions.map(s => `knowledge/concepts/${req.params.name}/.suggestions/${s}`)
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
 app.get('/api/personal-os/daily-reading', (req, res) => {
   res.json({
     ...dailyReadingStatus(),
@@ -4586,7 +4957,13 @@ app.get([
   '/personal-os/visualization/render',
   '/personal-os/visualization/artifacts',
   '/personal-os/visualization/reactflow',
-  '/personal-os/visualization/comfyui'
+  '/personal-os/visualization/comfyui',
+  '/personal-os/founder-learning',
+  '/personal-os/founder-learning/roadmap',
+  '/personal-os/founder-learning/import',
+  '/personal-os/founder-learning/today',
+  '/personal-os/founder-learning/books',
+  '/personal-os/founder-learning/progress'
 ], (_req, res) => {
   res.sendFile(path.join(ROOT, 'public', 'personal-os.html'));
 });

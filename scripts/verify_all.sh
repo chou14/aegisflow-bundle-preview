@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=35
+TOTAL_STEPS=46
 
 run_step() {
   local step_num="$1" label="$2"
@@ -142,6 +142,39 @@ run_step 34 "Codex Autopilot Feishu" bash scripts/acceptance/verify_codex_autopi
 
 # Step 35
 run_step 35 "Codex Autopilot Sandbox" bash scripts/acceptance/verify_codex_autopilot_sandbox.sh
+
+# Step 36
+run_step 36 "VPS Deployment Files" bash scripts/acceptance/verify_vps_deploy_files.sh "$ROOT"
+
+# Step 37
+run_step 37 "Healthcheck API" bash scripts/acceptance/verify_healthcheck.sh
+
+# Step 38
+run_step 38 "Memory Alignment Engine" bash scripts/acceptance/verify_memory_alignment.sh "$ROOT"
+
+# Step 39
+run_step 39 "Knowledge Integration Engine" bash scripts/acceptance/verify_knowledge_integration.sh "$ROOT"
+
+# Step 40
+run_step 40 "Markdown Preview" bash scripts/acceptance/verify_markdown_preview.sh "$ROOT"
+
+# Step 41
+run_step 41 "Dark Mode" bash scripts/acceptance/verify_dark_mode.sh "$ROOT"
+
+# Step 42
+run_step 42 "Founder Learning Structure" bash scripts/acceptance/verify_founder_learning_structure.sh "$ROOT"
+
+# Step 43
+run_step 43 "Founder Learning Import" bash scripts/acceptance/verify_founder_learning_import.sh "$ROOT"
+
+# Step 44
+run_step 44 "Founder Learning Roadmap" bash scripts/acceptance/verify_founder_learning_roadmap.sh "$ROOT"
+
+# Step 45
+run_step 45 "Founder Learning Today" bash scripts/acceptance/verify_founder_learning_today.sh "$ROOT"
+
+# Step 46
+run_step 46 "Founder Learning Privacy" bash scripts/acceptance/verify_founder_learning_privacy.sh "$ROOT"
 
 echo ""
 echo "========================================"

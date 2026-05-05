@@ -1,0 +1,21 @@
+your-domain.com {
+    reverse_proxy aegisflow:3000
+
+    handle_path /site/* {
+        root * /srv/public-site
+        file_server
+    }
+
+    handle_path /static/* {
+        root * /srv/app-public
+        file_server
+    }
+
+    encode gzip zstd
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}

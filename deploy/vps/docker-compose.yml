@@ -1,0 +1,49 @@
+services:
+  aegisflow:
+    image: node:20
+    working_dir: /app
+    command: bash -lc "npm install && node server.js"
+    env_file:
+      - .env.example
+    volumes:
+      - ../../:/app
+      - ../../knowledge:/app/knowledge
+      - ../../runtime:/app/runtime
+      - ../../data:/app/data
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  caddy:
+    image: caddy:2
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ../../public-site:/srv/public-site
+      - ../../public:/srv/app-public
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    restart: unless-stopped
+
+  kroki:
+    image: yuzutech/kroki
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  caddy_data:
+  caddy_config:

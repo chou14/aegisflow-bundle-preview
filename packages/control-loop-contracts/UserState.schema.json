@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UserState",
+  "description": "归一化后的用户状态快照",
+  "type": "object",
+  "required": ["state_id", "timestamp", "user_id"],
+  "properties": {
+    "state_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "physical": { "type": "object" },
+    "cognitive": { "type": "object" },
+    "behavioral": { "type": "object" },
+    "context": { "type": "object" },
+    "source_events": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
