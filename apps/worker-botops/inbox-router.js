@@ -220,6 +220,7 @@ function recordCommand(root, route, payload = {}, result = {}) {
     args: route.args,
     raw: route.raw,
     routing: route.routing,
+    repoUrl: route.repoUrl || null,
     status: result.status || (payload.dryRun === false ? 'queued' : 'dry_run'),
     hint: commandResponseHint(route),
     result,
