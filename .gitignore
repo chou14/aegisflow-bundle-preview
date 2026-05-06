@@ -23,7 +23,6 @@ public-site/sync-manifest.json
 public-site/content/feynman/acceptance-*.md
 
 # Local secrets and endpoint configuration.
-config/providers.local.json
 scripts/daily-reading/sources.local.json
 .env
 .env.*
