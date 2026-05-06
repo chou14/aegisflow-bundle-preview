@@ -194,6 +194,8 @@ function processItem(item) {
  * @param {number} options.maxItems - 最大处理数量，默认 5
  * @returns {Object} 处理摘要
  */
+const MAX_RETRIES = 3;
+
 function consumeQueue(options = {}) {
   const dateKey = options.date || todayKey();
   const dryRun = options.dryRun === true;
@@ -218,14 +220,25 @@ function consumeQueue(options = {}) {
   }
 
   const items = readJsonl(queuePath);
-  const pending = items.filter(
-    (item) => item.status === 'queued' || item.status === 'pending'
-  );
+
+  // 从 results 文件获取已处理条目 ID，防止重复处理
+  const existingResults = fs.existsSync(resultPath) ? readJsonl(resultPath) : [];
+  const processedIds = new Set(existingResults.map((r) => r.id));
+
+  // 筛出待处理条目：排除已处理、已达重试上限的条目
+  const pending = items.filter((item) => {
+    if (processedIds.has(item.id)) return false;
+    const retryCount = item.retryCount || 0;
+    if (item.status === 'failed_final') return false;
+    if (retryCount >= MAX_RETRIES) return false;
+    return item.status === 'queued' || item.status === 'pending' || item.status === 'failed';
+  });
 
   workerLog('queue-scan', {
     dateKey,
     total: items.length,
     pending: pending.length,
+    alreadyProcessed: processedIds.size,
     routings: [...new Set(pending.map((i) => i.routing))]
   });
 
@@ -270,6 +283,32 @@ function consumeQueue(options = {}) {
     results.push(finalResult);
     appendJsonl(resultPath, finalResult);
   }
+
+  // 将处理结果写回队列文件，更新条目状态和重试计数
+  for (const item of items) {
+    const resultItem = results.find((r) => r.id === item.id);
+    if (!resultItem) continue;
+
+    if (resultItem.status === 'failed') {
+      item.retryCount = (item.retryCount || 0) + 1;
+      item.lastRetryAt = nowIso();
+      item.lastError = resultItem.error || null;
+      if (item.retryCount >= MAX_RETRIES) {
+        item.status = 'failed_final';
+        workerLog('item-max-retries', { itemId: item.id, retryCount: item.retryCount, url: item.url });
+      } else {
+        item.status = 'failed';
+      }
+    } else {
+      item.status = resultItem.status;
+    }
+  }
+
+  // 原子写入：先写临时文件再 rename
+  const tmpPath = queuePath + '.tmp';
+  const updatedLines = items.map((item) => JSON.stringify(item)).join('\n') + (items.length ? '\n' : '');
+  fs.writeFileSync(tmpPath, updatedLines, 'utf8');
+  fs.renameSync(tmpPath, queuePath);
 
   const summary = {
     ok: true,
