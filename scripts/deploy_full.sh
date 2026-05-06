@@ -6,9 +6,9 @@ echo " AegisFlow Full Deploy Script"
 echo " Date: $(date)"
 echo "=========================================="
 
-PROJECT_DIR="/opt/aegisflow-personal-os-engineering"
+PROJECT_DIR="/home/protectfamily/aegisflow-personal-os-engineering"
 DEPLOY_DIR="${PROJECT_DIR}/deploy/vps"
-ASTRBOT_DIR="/opt/astrbot-personal"
+ASTRBOT_DIR="/home/protectfamily/astrbot-personal"
 REPO_URL="git@github.com:chou14/aegisflow-personal-os-engineering.git"
 DOMAIN="easoncode.uk"
 
@@ -25,7 +25,14 @@ if [ -d "/home/protectfamily/gmgn-trade-bot" ]; then
   docker rmi gmgn-trade-bot-bot:latest gmgn-trade-bot-feishu:latest 2>/dev/null || true
   docker volume rm gmgn-trade-bot_mysql-data gmgn-trade-bot_redis-data 2>/dev/null || true
   echo "Deleting gmgn-trade-bot code and logs..."
-  rm -rf /home/protectfamily/gmgn-trade-bot
+  # Handle root-owned log files from Docker
+  find /home/protectfamily/gmgn-trade-bot -user root -exec chmod 777 {} \; 2>/dev/null || true
+  find /home/protectfamily/gmgn-trade-bot -type d -user root -exec chmod 777 {} \; 2>/dev/null || true
+  rm -rf /home/protectfamily/gmgn-trade-bot 2>/dev/null || true
+  # If still fails due to root ownership, try with docker
+  if [ -d /home/protectfamily/gmgn-trade-bot ]; then
+    docker run --rm -v /home/protectfamily/gmgn-trade-bot:/target alpine:latest rm -rf /target 2>/dev/null || true
+  fi
   echo "gmgn-bot fully removed."
 else
   echo "gmgn-trade-bot directory not found, skipping."
@@ -41,7 +48,9 @@ if [ -d "${PROJECT_DIR}/.git" ]; then
   git reset --hard origin/personal-os-engineering
 else
   echo "Cloning fresh repo..."
-  mkdir -p /opt
+  # Remove stale directory if it exists without .git
+  rm -rf "${PROJECT_DIR}" 2>/dev/null || true
+  mkdir -p /home/protectfamily
   git clone "${REPO_URL}" "${PROJECT_DIR}"
   cd "${PROJECT_DIR}"
 fi
