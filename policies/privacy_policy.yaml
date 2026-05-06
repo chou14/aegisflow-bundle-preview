@@ -1,5 +1,7 @@
 # AegisFlow Personal OS - 隐私政策
 
+default_publish: false
+
 data_collection:
   principle: "数据最小化，本地优先"
   personal_info:
