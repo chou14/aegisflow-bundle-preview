@@ -124,6 +124,55 @@ function runFeynmanPhase(dateKey) {
   return { ok: taskResult.ok && draftResult.ok, taskResult, draftResult };
 }
 
+function runTrendShiftPhase(dateKey) {
+  logLine('INFO', `[trendshift] 开始拉取 TrendShift Top10: ${dateKey}`);
+  const result = runScript('scripts/botops/run-trendshift.js', [
+    '--date', dateKey,
+    '--limit', '10'
+  ]);
+  if (!result.ok) {
+    logLine('ERROR', `[trendshift] TrendShift 拉取失败: ${result.stderr.slice(0, 400)}`);
+  } else {
+    const parsed = safeJsonParse(result.stdout, null);
+    if (parsed) {
+      logLine('INFO', `[trendshift] 完成: ${parsed.items} 个项目, ${parsed.withGithubUrl || 0} 个有 GitHub URL`);
+    }
+  }
+  return result;
+}
+
+function runQueueWorkerPhase(dateKey) {
+  logLine('INFO', `[queue-worker] 开始消费工程拆解队列: ${dateKey}`);
+  const result = runScript('apps/worker-botops/queue-worker.js', [
+    '--date', dateKey,
+    '--max-items', '5'
+  ]);
+
+  if (!result.ok) {
+    logLine('ERROR', `[queue-worker] 队列消费失败: ${result.stderr.slice(0, 400)}`);
+    return result;
+  }
+
+  const parsed = safeJsonParse(result.stdout, null);
+  if (parsed) {
+    logLine('INFO', `[queue-worker] 完成: ${parsed.processed} 处理, ${parsed.completed} 成功, ${parsed.failed} 失败`);
+    // 推送到 outbox（如已配置 BOTOPS_OUTBOX_CHANNEL_ID）
+    const channelId = process.env.BOTOPS_OUTBOX_CHANNEL_ID || '';
+    if (channelId && parsed && parsed.ok && parsed.processed > 0) {
+      try {
+        const { pushWorkerResults, pushDecompositionSummary, pushDiagramCard } = require('../../apps/worker-botops/outbox-pusher');
+        pushWorkerResults(parsed, channelId, 'wechat');
+        for (const item of (parsed.items || [])) {
+          pushDecompositionSummary(item, channelId, 'wechat');
+          pushDiagramCard(item, channelId, 'wechat');
+        }
+        logLine('INFO', '[queue-worker] 结果已推送到 outbox');
+      } catch (_) {}
+    }
+  }
+  return result;
+}
+
 function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw); } catch (_) { return fallback; }
 }
@@ -201,7 +250,23 @@ function main() {
   }
 
   try {
-    // 3. 写入调度日志
+    // 6. TrendShift Top10 采集
+    runTrendShiftPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] TrendShift 异常: ${error.message}`);
+    recordError('trendshift', error);
+  }
+
+  try {
+    // 7. BotOps 工程拆解队列消费
+    runQueueWorkerPhase(dateKey);
+  } catch (error) {
+    record('ERROR', `[run-once] Queue Worker 异常: ${error.message}`);
+    recordError('queue-worker', error);
+  }
+
+  try {
+    // 8. 写入调度日志
     appendLog(logFile, logLines);
   } catch (error) {
     record('ERROR', `[run-once] 日志写入失败: ${error.message}`);

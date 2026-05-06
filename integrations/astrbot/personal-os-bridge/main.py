@@ -1,14 +1,31 @@
+import asyncio
 import json
 import os
 import re
 import time
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List
 
 try:
+    from astrbot.api.event import MessageChain
     from astrbot.api.event import filter
+    from astrbot.api.event.filter import EventMessageType
+    from astrbot.api.message_components import Image, Plain
+    from astrbot.api.platform import MessageType
     from astrbot.api.star import Context, Star, register
+    from astrbot.core.platform.astr_message_event import MessageSesion
 except Exception:  # Allows static checks outside AstrBot.
+    class EventMessageType:
+        GROUP_MESSAGE = 1
+        PRIVATE_MESSAGE = 2
+        OTHER_MESSAGE = 4
+        ALL = 7
+
+    class MessageType:
+        FRIEND_MESSAGE = "friend"
+        GROUP_MESSAGE = "group"
+
     class _Filter:
         def command_group(self, *_args, **_kwargs):
             def deco(fn):
@@ -16,6 +33,11 @@ except Exception:  # Allows static checks outside AstrBot.
             return deco
 
         def event_message_type(self, *_args, **_kwargs):
+            def deco(fn):
+                return fn
+            return deco
+
+        def on_astrbot_loaded(self, *_args, **_kwargs):
             def deco(fn):
                 return fn
             return deco
@@ -28,6 +50,18 @@ except Exception:  # Allows static checks outside AstrBot.
     class Star:
         def __init__(self, context: Context = None):
             self.context = context
+
+    class MessageChain:
+        pass
+
+    class Plain:
+        pass
+
+    class Image:
+        pass
+
+    class MessageSesion:
+        pass
 
     def register(*_args, **_kwargs):
         def deco(cls):
@@ -60,7 +94,7 @@ def _platform(event: Any) -> str:
     name = str(getattr(event, "platform_name", "") or getattr(event, "platform", "") or "").lower()
     if "lark" in name or "feishu" in name:
         return "feishu"
-    if "wechat" in name or "gewechat" in name:
+    if "wechat" in name or "weixin" in name or "gewechat" in name or "weixin_oc" in name:
         return "wechat"
     return name or "manual"
 
@@ -88,6 +122,7 @@ class PersonalOSBridge(Star):
     def __init__(self, context: Context):
         super().__init__(context)
         self.config = getattr(context, "config", {}) if context else {}
+        self._last_outbox_poll: str = ""  # ISO 时间戳，用于 since 参数
 
     def _personal_os(self) -> Dict[str, Any]:
         personal_os = dict(self.config.get("personal_os", {}))
@@ -95,9 +130,29 @@ class PersonalOSBridge(Star):
             "base_url": personal_os.get("base_url", "http://127.0.0.1:4338").rstrip("/"),
             "inbox_endpoint": personal_os.get("inbox_endpoint", "/api/bot/inbox"),
             "command_endpoint": personal_os.get("command_endpoint", "/api/bot/command"),
+            "chat_endpoint": personal_os.get("chat_endpoint", "/api/bot/chat"),
+            "outbox_endpoint": personal_os.get("outbox_endpoint", "/api/bot/outbox"),
             "api_token": _env(personal_os.get("api_token", "")),
             "dry_run": personal_os.get("dry_run", True),
         }
+
+    def _get(self, endpoint: str, params: Dict[str, str] = None) -> Dict[str, Any]:
+        """GET 请求到 Personal OS。"""
+        cfg = self._personal_os()
+        url = cfg["base_url"] + endpoint
+        if params:
+            qs = urllib.parse.urlencode(params)
+            url = f"{url}?{qs}"
+        req = urllib.request.Request(
+            url,
+            method="GET",
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {cfg['api_token']}" if cfg["api_token"] else "",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
 
     def _post(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         cfg = self._personal_os()
@@ -140,16 +195,126 @@ class PersonalOSBridge(Star):
 
     def should_process(self, event: Any) -> bool:
         text = _event_text(event)
-        links = _links(text)
-        return bool(_slash_command(text) or any(GITHUB_RE.match(link) for link in links) or getattr(event, "is_at_or_wake_command", False))
+        if not text or not text.strip():
+            return False
+        is_at_or_wake = bool(getattr(event, "is_at_or_wake_command", False))
+        is_group = bool(getattr(event, "session_id", None))
+        if is_group and not is_at_or_wake:
+            return False
+        return True
 
-    @filter.event_message_type("all")
+    def _reply_text(self, result: Dict[str, Any], payload: Dict[str, Any]) -> str:
+        """从 Personal OS 结果中提取返回给用户的消息文本。"""
+        if result.get("mode") == "llm" and result.get("reply"):
+            return str(result["reply"])[:2000]
+        if result.get("reply"):
+            return str(result["reply"])[:2000]
+        if result.get("hint"):
+            return str(result["hint"])
+        if result.get("ok"):
+            status = result.get("status", "queued")
+            if status == "pending":
+                return "消息已收到，排队等待处理中。"
+            return f"已接收（{status}）"
+        return str(result.get("error", "处理失败"))[:500]
+
+    @filter.on_astrbot_loaded()
+    async def _setup_outbox_poller(self):
+        """AstrBot 启动后注册 outbox 轮询 cron job。"""
+        if not hasattr(self.context, 'cron_manager') or not self.context.cron_manager:
+            return
+        cfg = self._personal_os()
+        if cfg.get("dry_run", True):
+            return
+        try:
+            await self.context.cron_manager.add_basic_job(
+                name="personal-os-outbox-poll",
+                cron_expression="*/60 * * * * *",
+                handler=self._poll_outbox,
+                description="轮询 Personal OS outbox 并推送到微信",
+                enabled=True,
+            )
+        except Exception:
+            pass  # cron 注册失败不阻塞启动
+
+    async def _poll_outbox(self):
+        """轮询 Personal OS outbox，将未递送消息推送到微信/飞书。"""
+        cfg = self._personal_os()
+        if cfg.get("dry_run", True):
+            return
+        if not hasattr(self.context, 'platform_manager'):
+            return
+
+        try:
+            params = {}
+            if self._last_outbox_poll:
+                params["since"] = self._last_outbox_poll
+            result = self._get(cfg["outbox_endpoint"], params)
+        except Exception:
+            return
+
+        if not result.get("ok") or not result.get("messages"):
+            return
+
+        messages = result["messages"]
+        latest_ts = self._last_outbox_poll
+
+        for msg in messages:
+            msg_platform = str(msg.get("platform", "")).lower()
+            channel_id = str(msg.get("channelId", "") or msg.get("channel_id", ""))
+            text = str(msg.get("text", "") or msg.get("hint", "") or "")
+            image_url = str(msg.get("imageUrl", "") or "")
+            if (not text and not image_url) or not channel_id:
+                continue
+            if msg.get("createdAt"):
+                if not latest_ts or msg["createdAt"] > latest_ts:
+                    latest_ts = msg["createdAt"]
+
+            # 查找匹配的平台实例
+            platform_insts = self.context.platform_manager.get_insts()
+            for plat in platform_insts:
+                try:
+                    plat_name = str(plat.meta().name or "").lower()
+                except Exception:
+                    continue
+                # 匹配 wechat / weixin_oc
+                if msg_platform in ("wechat", "weixin") and "weixin" in plat_name:
+                    pass
+                elif msg_platform not in plat_name and plat_name not in msg_platform:
+                    continue
+                try:
+                    from astrbot.api.event import MessageChain
+                    from astrbot.api.message_components import Image, Plain
+                    from astrbot.core.platform.astr_message_event import MessageSesion
+                    from astrbot.api.platform import MessageType
+                    session = MessageSesion(
+                        session_id=channel_id,
+                        message_type=MessageType.FRIEND_MESSAGE,
+                    )
+                    chain = MessageChain()
+                    components = []
+                    if text:
+                        components.append(Plain(text))
+                    if image_url:
+                        components.append(Image(url=image_url))
+                    if components:
+                        chain.chain = components
+                        await plat.send_by_session(session, chain)
+                except Exception:
+                    continue
+                break
+
+        if latest_ts:
+            self._last_outbox_poll = latest_ts
+
+    @filter.event_message_type(EventMessageType.ALL)
     async def on_message(self, event: Any):
         if not self.should_process(event):
             return
         payload = self._payload(event)
         cfg = self._personal_os()
-        endpoint = cfg["command_endpoint"] if payload["extracted"]["commands"] else cfg["inbox_endpoint"]
+
+        # 有命令 → 走 command 端点
         if payload["extracted"]["commands"]:
             command = payload["extracted"]["commands"][0]
             payload = {
@@ -160,7 +325,20 @@ class PersonalOSBridge(Star):
                 "sender": payload["sender"],
                 "dryRun": cfg["dry_run"],
             }
-        result = self._post(endpoint, payload)
+            result = self._post(cfg["command_endpoint"], payload)
+        # 微信/飞书 @bot 且无命令无链接 → 走 chat 端点实时回复
+        elif payload["platform"] == "wechat" and not payload["extracted"]["links"]:
+            chat_payload = {
+                "text": payload["raw"]["text"],
+                "platform": payload["platform"],
+                "sender": payload["sender"],
+                "channelId": payload["channelId"],
+            }
+            result = self._post(cfg["chat_endpoint"], chat_payload)
+        # 其余 → inbox 归档
+        else:
+            result = self._post(cfg["inbox_endpoint"], payload)
+
         if hasattr(event, "plain_result"):
-            return event.plain_result(json.dumps(result, ensure_ascii=False)[:1000])
+            return event.plain_result(self._reply_text(result, payload))
         return result

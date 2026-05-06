@@ -23,7 +23,7 @@ check() {
 
 check "plugin files exist" bash -lc "test -f integrations/astrbot/personal-os-bridge/main.py && test -f integrations/astrbot/personal-os-bridge/metadata.yaml && test -f integrations/astrbot/personal-os-bridge/config.example.yaml"
 check "plugin forwards inbox and command endpoints" bash -lc "grep -q '/api/bot/inbox' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q '/api/bot/command' integrations/astrbot/personal-os-bridge/config.example.yaml"
-check "wechat defaults disabled and pending" bash -lc "grep -q 'enabled: false' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q 'read_only_pending' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q 'pending.*platform == \"wechat\"' integrations/astrbot/personal-os-bridge/main.py"
+check "wechat enabled with read_only_pending guard" bash -lc "grep -q 'enabled: true' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q 'read_only_pending' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q 'pending.*platform == \"wechat\"' integrations/astrbot/personal-os-bridge/main.py"
 check "python bridge parses" python3 -m py_compile integrations/astrbot/personal-os-bridge/main.py
 
 echo ""

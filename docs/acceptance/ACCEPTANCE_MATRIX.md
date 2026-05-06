@@ -42,12 +42,16 @@ This matrix separates deterministic MVP checks from planned external service che
 |---|---|---|---|
 | B0.1 | No-Fallback 质量闸门 | `bash scripts/acceptance/verify_no_fallback_gate.sh` | `analysis_mode=fallback_template` 被拒绝，工程组件默认最低 8 个，server 强制 strict no fallback |
 | B0.2 | Bot Inbox 统一入口 | `bash scripts/acceptance/verify_bot_inbox.sh` | `POST /api/bot/inbox` 写入 `knowledge/inbox/channels/*/*.jsonl`，自动内容 `publish:false`，BotOps 状态 API 可见 |
-| B0.3 | AstrBot 桥接插件 | `bash scripts/acceptance/verify_astrbot_bridge.sh` | `integrations/astrbot/personal-os-bridge` 存在，包含 inbox/command 转发配置，微信默认 disabled + pending |
+| B0.3 | AstrBot 桥接插件 | `bash scripts/acceptance/verify_astrbot_bridge.sh` | `integrations/astrbot/personal-os-bridge` 存在，包含 inbox/command/outbox 转发配置，微信已启用 + read_only_pending 保护 |
 | B0.4 | Bot 命令路由 | `bash scripts/acceptance/verify_bot_commands.sh` | `/repo` 路由到 `repo_decomposition`，`/status` 返回 BotOps 状态，命令日志可查询 |
 | B0.5 | 多模型共识 | `bash scripts/acceptance/verify_consensus_engine.sh` | 缺少必需模型 profile 直接失败；mock 模式可生成 `knowledge/outputs/consensus/*.md` 报告 |
 | B0.6 | 趋势源 dry-run | `bash scripts/acceptance/verify_trend_sources.sh` | `POST /api/bot/trend/run` dry-run 写入 TrendShift inbox，latest API 可见 |
 | B0.7 | 微信 pending 边界 | `bash scripts/acceptance/verify_wechat_pending.sh` | `platform=wechat` 默认进入 `knowledge/inbox/pending/*.jsonl`，不自动进入正式知识库 |
 | B0.8 | Feishu CLI Sidecar | `bash scripts/acceptance/verify_feishu_cli_sidecar.sh` | wrapper 脚本存在、可执行、强制 allowlist，dry-run 写入 `runtime/context/feishu-cli/` |
+| B0.9 | TrendShift 真实适配器 | `bash scripts/acceptance/verify_botops_queue_worker.sh` | `apps/worker-botops/trendshift-adapter.js` 可加载，`fetchTrendingRepos` 可解析 trendshift.io 首页 |
+| B0.10 | BotOps 工程拆解队列 | 同上 | `apps/worker-botops/queue-worker.js` 可加载，dry-run 模式正常，`consumeQueue` 返回正确摘要 |
+| B0.11 | Outbox 轮询推送 | 同上 | `apps/worker-botops/outbox-pusher.js` 可加载、写入 JSONL，AstrBot 插件含 `_poll_outbox` 方法 |
+| B0.12 | Mermaid DAG 图片推送 | 同上 | `pushDiagramCard` 从 card 提取 Mermaid 块、编码为 mermaid.ink PNG URL、写入 outbox `imageUrl` 字段；AstrBot `_poll_outbox` 支持 `Image` 组件下发 |
 
 ## D. Engineering Components Knowledge Base
 

@@ -2,8 +2,10 @@ personal_os:
   base_url: "http://127.0.0.1:4338"
   inbox_endpoint: "/api/bot/inbox"
   command_endpoint: "/api/bot/command"
+  chat_endpoint: "/api/bot/chat"
+  outbox_endpoint: "/api/bot/outbox"
   api_token: "${AEGISFLOW_BOT_TOKEN}"
-  dry_run: true
+  dry_run: false
 
 platforms:
   feishu:
@@ -12,7 +14,7 @@ platforms:
     auto_reply: true
 
   wechat:
-    enabled: false
+    enabled: true
     allow_groups: []
     mode: read_only_pending
     auto_reply: false

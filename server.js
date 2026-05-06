@@ -3282,10 +3282,79 @@ app.post('/api/bot/command', async (req, res) => {
     if (command.command === 'status') {
       execution = botopsWorker.botStatus(ROOT);
     } else if (command.command === 'trend') {
-      execution = botopsWorker.runTrend(ROOT, {
+      execution = await botopsWorker.runTrend(ROOT, {
         source: req.body?.source || command.args || 'trendshift',
         dryRun: req.body?.dryRun !== false
       });
+    } else if (command.command === 'repo' && command.repoUrl) {
+      // /repo <github_url> → 提交到 inbox 生成队列项，然后触发 worker
+      const inboxResult = botopsWorker.handleInbox(ROOT, {
+        platform: req.body?.platform || 'manual',
+        channelId: req.body?.channelId || 'repo-command',
+        messageId: `repo_cmd_${Date.now()}`,
+        sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
+        raw: {
+          text: command.repoUrl,
+          timestamp: new Date().toISOString()
+        },
+        extracted: {
+          links: [command.repoUrl],
+          commands: [],
+          mentionsBot: false
+        }
+      });
+
+      const dryRun = req.body?.dryRun !== false;
+      let workerResult = null;
+      if (!dryRun) {
+        try {
+          workerResult = botopsWorker.consumeQueue({
+            date: new Date().toISOString().slice(0, 10),
+            dryRun: false,
+            maxItems: 1
+          });
+          // 将 worker 结果推送到 outbox 供 AstrBot 轮询
+          if (workerResult && workerResult.ok && workerResult.processed > 0) {
+            try {
+              botopsWorker.pushWorkerResults(
+                workerResult,
+                req.body?.channelId || '',
+                req.body?.platform || 'wechat'
+              );
+              for (const item of (workerResult.items || [])) {
+                botopsWorker.pushDecompositionSummary(
+                  item,
+                  req.body?.channelId || '',
+                  req.body?.platform || 'wechat'
+                );
+                botopsWorker.pushDiagramCard(
+                  item,
+                  req.body?.channelId || '',
+                  req.body?.platform || 'wechat'
+                );
+              }
+            } catch (_) {}
+          }
+        } catch (workerError) {
+          workerResult = { ok: false, error: String(workerError.message || workerError) };
+        }
+      }
+
+      execution = {
+        ok: true,
+        mode: dryRun ? 'dry_run' : 'queued',
+        repoUrl: command.repoUrl,
+        inboxStatus: inboxResult.status,
+        queueItemCount: inboxResult.extractedItems?.length || 0,
+        worker: workerResult
+          ? { processed: workerResult.processed, completed: workerResult.completed, failed: workerResult.failed }
+          : null,
+        hint: dryRun
+          ? `[dry-run] 已识别 ${command.repoUrl}，未执行实际拆解。`
+          : `已加入工程拆解队列：${command.repoUrl}`
+      };
+    } else if (command.command === 'repo' && !command.repoUrl) {
+      execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /repo https://github.com/volcengine/OpenViking' };
     } else if (command.command === 'consensus' && (req.body?.run === true || req.body?.dryRun === true || req.body?.mock === true)) {
       execution = await consensusEngine.runAndWriteConsensus(ROOT, {
         question: command.args || req.body?.question,
@@ -3319,9 +3388,80 @@ app.post('/api/bot/command', async (req, res) => {
   }
 });
 
-app.post('/api/bot/trend/run', (req, res) => {
+/* ---- Bot Chat: 实时 LLM 对话端点（供 bridge 调用） ---- */
+
+app.post('/api/bot/chat', async (req, res) => {
   try {
-    const result = botopsWorker.runTrend(ROOT, {
+    const text = String(req.body?.text || '').trim();
+    const platform = String(req.body?.platform || 'wechat');
+    const senderName = String(req.body?.sender?.name || req.body?.senderName || 'user');
+    const profile = String(req.body?.profile || 'deepseek-v4-pro');
+
+    if (!text) {
+      return res.status(400).json({ ok: false, error: 'text is required' });
+    }
+
+    const config = providerResolver.loadProviderConfig();
+    const provider = providerResolver.resolveProfile(config, profile);
+    if (!provider || !provider.hasKey) {
+      writePersonalOsDiagnostic('botops.chat', 'no-provider', requestDiagnostics(req, { profile }));
+      return res.json({
+        ok: true,
+        mode: 'fallback',
+        reply: `[AegisFlow] 收到消息，但聊天模型未配置（profile: ${profile}）。请检查 config/providers.local.json。`
+      });
+    }
+
+    const systemPrompt = [
+      '你是 AegisFlow Personal OS 的知识助手。',
+      '你通过微信接收用户消息，用简洁清晰的中文回复。',
+      '回答要直接、有用，不需要客套话。',
+      '如果用户的问题涉及工程、代码、架构，从工程角度回答。',
+      '如果问题需要外部信息但你不知道，直接说明不确定。',
+      `当前对话平台：${platform}，用户：${senderName}。`
+    ].join('\n');
+
+    writePersonalOsDiagnostic('botops.chat', 'llm-started', requestDiagnostics(req, {
+      profile,
+      model: provider.model,
+      textLength: text.length
+    }));
+
+    const result = await providerResolver.callLLM(provider, systemPrompt, text, {
+      maxRetries: 1,
+      requestTimeoutMs: 60000,
+      temperature: 0.7,
+      emit: (event, data) => {
+        writePersonalOsDiagnostic('botops.chat.llm', event, requestDiagnostics(req, {
+          model: provider.model,
+          ...data
+        }));
+      }
+    });
+
+    writePersonalOsDiagnostic('botops.chat', 'llm-completed', requestDiagnostics(req, {
+      replyLength: result.content.length
+    }));
+
+    res.json({
+      ok: true,
+      mode: 'llm',
+      model: provider.model,
+      reply: result.content
+    });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.chat', 'error', requestDiagnostics(req), error);
+    res.status(500).json({
+      ok: false,
+      mode: 'error',
+      error: String(error.message || error).slice(0, 500)
+    });
+  }
+});
+
+app.post('/api/bot/trend/run', async (req, res) => {
+  try {
+    const result = await botopsWorker.runTrend(ROOT, {
       source: req.body?.source || 'trendshift',
       dryRun: req.body?.dryRun === true
     });
@@ -3346,6 +3486,39 @@ app.get('/api/bot/trend/latest', (req, res) => {
       limit: req.query.limit || 30
     })
   });
+});
+
+/* ---- Bot Outbox：AstrBot 轮询拉取推送消息 ---- */
+app.get('/api/bot/outbox', (req, res) => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const outboxDir = path.join(ROOT, 'runtime', 'botops', 'outbox');
+    const dateKey = req.query.date || new Date().toISOString().slice(0, 10);
+    const outboxPath = path.join(outboxDir, `${dateKey}.jsonl`);
+    const since = req.query.since || '';
+
+    if (!fs.existsSync(outboxPath)) {
+      return res.json({ ok: true, messages: [] });
+    }
+
+    const lines = fs.readFileSync(outboxPath, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean);
+
+    const messages = lines
+      .map((line) => {
+        try { return JSON.parse(line); } catch (_) { return null; }
+      })
+      .filter(Boolean)
+      .filter((msg) => !msg.delivered && (!since || msg.createdAt > since))
+      .slice(0, 10);
+
+    res.json({ ok: true, messages });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.outbox', 'error', requestDiagnostics(req), error);
+    res.status(500).json({ ok: false, error: String(error.message || error) });
+  }
 });
 
 app.post('/api/consensus/run', async (req, res) => {
