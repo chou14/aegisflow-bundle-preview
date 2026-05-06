@@ -94,10 +94,29 @@ function extractProvider(profile, profileKey) {
 }
 
 /**
+ * 在 agentProfiles 中查找 Infini 网关上的 DeepSeek 模型。
+ * 用于 AEGISFLOW_DEEPSEEK_VIA_INFINI=1 时的 endpoint 重新映射。
+ */
+function findInfiniDeepSeekProfile(config) {
+  if (!config?.agentProfiles) return null;
+  for (const [key, profile] of Object.entries(config.agentProfiles)) {
+    if (profile.enabled === false) continue;
+    const baseUrl = String(profile.baseUrl || '').trim();
+    const model = String(profile.model || '').trim();
+    if (baseUrl.includes('cloud.infini-ai.com') &&
+        (model.startsWith('deepseek-') || model.includes('deepseek'))) {
+      return extractProvider(profile, key);
+    }
+  }
+  return null;
+}
+
+/**
  * 高层次解析：返回 { provider, canCallLLM, reason }。
  *
  * - 有 API key → canCallLLM: true, mode: "llm"
  * - 无 API key 或 profile 不存在 → canCallLLM: false, mode: "dry-run" 或 "fallback_template"
+ * - AEGISFLOW_DEEPSEEK_VIA_INFINI=1 且解析到 api.deepseek.com → 自动切到 Infini 网关的同系模型
  */
 function resolveForDecomposition(profileName = 'repo-analyzer') {
   const config = loadProviderConfig();
@@ -137,6 +156,21 @@ function resolveForDecomposition(profileName = 'repo-analyzer') {
       profileUsed: provider.profileKey,
       reason: 'AEGISFLOW_FORCE_FALLBACK=1 disables external LLM calls for deterministic acceptance'
     };
+  }
+
+  // VPS 环境无法直连 api.deepseek.com，通过 Infini 网关代理
+  if (process.env.AEGISFLOW_DEEPSEEK_VIA_INFINI === '1' &&
+      provider.baseUrl.includes('api.deepseek.com')) {
+    const infiniProvider = findInfiniDeepSeekProfile(config);
+    if (infiniProvider) {
+      return {
+        provider: infiniProvider,
+        canCallLLM: true,
+        mode: 'llm',
+        profileUsed: infiniProvider.profileKey,
+        reason: `DeepSeek via Infini gateway (AEGISFLOW_DEEPSEEK_VIA_INFINI=1), model=${infiniProvider.model}`
+      };
+    }
   }
 
   return {
