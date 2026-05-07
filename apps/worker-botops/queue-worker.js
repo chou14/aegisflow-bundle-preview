@@ -5,9 +5,10 @@
  * 根据 routing 字段分派到不同的处理流程。
  *
  * 支持的路由类型：
- *   - engineering_decomposition → 调用 scripts/ingest/run-ingest.js 进行工程拆解
- *   - trend_collect            → 调用 TrendShift adapter 采集趋势项目
- *   - 其他                     → 记录日志，暂不处理
+ *   - engineering_decomposition      → /repo 命令，5 分钟超时
+ *   - engineering_decomposition_deep → /deeprepo 命令，20 分钟超时
+ *   - trend_collect                  → 调用 TrendShift adapter 采集趋势项目
+ *   - 其他                           → 记录日志，暂不处理
  *
  * 处理完成后更新项状态，写入处理结果。
  *
@@ -26,9 +27,22 @@ const ROOT = path.resolve(__dirname, '../..');
 const QUEUE_DIR = path.join(ROOT, 'runtime', 'botops', 'queue');
 const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 const LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'botops');
-// 0 或未设置 → 不设超时（不推荐在同步 HTTP handler 中使用）；正数则为毫秒超时
-// 默认 600000ms（10 分钟），覆盖 deepseek thinking 模式下的长推理时间
-const WORKER_TIMEOUT_MS = Number(process.env.BOTOPS_WORKER_TIMEOUT_MS || 600000);
+
+// 按 routing 类型配置差异化超时：/repo 5 分钟，/deeprepo 20 分钟
+const TIMEOUT_PRESETS = {
+  engineering_decomposition: Number(process.env.BOTOPS_TIMEOUT_REPO_MS || 300000),       // 5 分钟
+  engineering_decomposition_deep: Number(process.env.BOTOPS_TIMEOUT_DEEP_MS || 1200000)   // 20 分钟
+};
+const MAX_TIMEOUT_CEILING_MS = Number(process.env.BOTOPS_TIMEOUT_CEILING_MS || 1200000);  // 20 分钟硬上限
+
+function getTimeoutForRouting(routing) {
+  const timeoutMs = TIMEOUT_PRESETS[routing] || TIMEOUT_PRESETS.engineering_decomposition;
+  if (timeoutMs > MAX_TIMEOUT_CEILING_MS) {
+    workerLog('timeout-ceiling-applied', { routing, originalTimeoutMs: timeoutMs, ceilingMs: MAX_TIMEOUT_CEILING_MS });
+    return MAX_TIMEOUT_CEILING_MS;
+  }
+  return timeoutMs;
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -79,9 +93,11 @@ function workerLog(event, details = {}, error = null) {
 /**
  * 调用 run-ingest.js 对 GitHub URL 进行工程拆解。
  * 使用 spawn 异步执行，流式捕获 stdout/stderr，实时输出进度日志。
+ * @param {Object} item - 队列项
+ * @param {number} [timeoutMs] - 超时毫秒数，未提供则按 routing 查预设表
  * @returns {Promise<{ ok: boolean, result: object|null, error: string|null }>}
  */
-function runEngineeringDecomposition(item) {
+function runEngineeringDecomposition(item, timeoutMs) {
   return new Promise((resolve) => {
     const url = item.url;
     if (!url) {
@@ -89,7 +105,9 @@ function runEngineeringDecomposition(item) {
       return;
     }
 
-    workerLog('decomposition-start', { itemId: item.id, url });
+    const effectiveTimeout = getTimeoutForRouting(item.routing);
+    const usedTimeout = timeoutMs || effectiveTimeout;
+    workerLog('decomposition-start', { itemId: item.id, url, timeoutMs: usedTimeout, routing: item.routing });
 
     const args = [
       path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
@@ -141,7 +159,8 @@ function runEngineeringDecomposition(item) {
     // 超时控制
     let timedOut = false;
     let timer = null;
-    if (WORKER_TIMEOUT_MS > 0) {
+    const startedAt = Date.now();
+    if (usedTimeout > 0) {
       timer = setTimeout(() => {
         timedOut = true;
         child.kill('SIGTERM');
@@ -149,22 +168,27 @@ function runEngineeringDecomposition(item) {
         setTimeout(() => {
           if (!child.killed) child.kill('SIGKILL');
         }, 5000);
-      }, WORKER_TIMEOUT_MS);
+      }, usedTimeout);
     }
 
     child.on('close', (code) => {
       if (timer) clearTimeout(timer);
 
       if (timedOut) {
-        const errorMsg = `Worker timeout after ${WORKER_TIMEOUT_MS}ms`;
-        workerLog('decomposition-timeout', { itemId: item.id, url, timeoutMs: WORKER_TIMEOUT_MS });
+        const elapsedMs = Date.now() - startedAt;
+        const errorMsg = `Worker timeout after ${usedTimeout}ms`;
+        workerLog('decomposition-timeout', {
+          itemId: item.id, url, routing: item.routing,
+          timeoutMs: usedTimeout, elapsedMs,
+          timeoutCeiling: MAX_TIMEOUT_CEILING_MS
+        });
         resolve({ ok: false, result: null, error: errorMsg });
         return;
       }
 
       if (code !== 0) {
         const errorMsg = stderr ? stderr.slice(0, 1000) : `Exit code ${code}`;
-        workerLog('decomposition-failed', { itemId: item.id, url, exitCode: code }, new Error(errorMsg));
+        workerLog('decomposition-failed', { itemId: item.id, url, exitCode: code, routing: item.routing }, new Error(errorMsg));
         resolve({ ok: false, result: null, error: errorMsg });
         return;
       }
@@ -201,7 +225,8 @@ async function processItem(item) {
   const routing = item.routing || 'unknown';
 
   switch (routing) {
-    case 'engineering_decomposition': {
+    case 'engineering_decomposition':
+    case 'engineering_decomposition_deep': {
       if (item.type !== 'github_repo' || !item.url) {
         return {
           status: 'skipped',
@@ -466,5 +491,8 @@ if (require.main === module) {
 module.exports = {
   consumeQueue,
   processItem,
-  runEngineeringDecomposition
+  runEngineeringDecomposition,
+  getTimeoutForRouting,
+  TIMEOUT_PRESETS,
+  MAX_TIMEOUT_CEILING_MS
 };

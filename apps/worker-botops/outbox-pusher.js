@@ -110,7 +110,7 @@ function pushWorkerResults(workerSummary, channelId, platform = 'wechat') {
  */
 function pushDecompositionSummary(item, channelId, platform = 'wechat') {
   if (!item || !channelId) return null;
-  if (item.routing !== 'engineering_decomposition') return null;
+  if (item.routing !== 'engineering_decomposition' && item.routing !== 'engineering_decomposition_deep') return null;
   if (item.status !== 'completed') return null;
 
   const repoName = (item.url || '')
@@ -118,7 +118,8 @@ function pushDecompositionSummary(item, channelId, platform = 'wechat') {
     .replace(/\/$/, '');
   if (!repoName) return null;
 
-  const analysisLabel = item.analysisMode === 'llm' ? 'LLM 拆解' : '模板拆解';
+  const deepLabel = item.routing === 'engineering_decomposition_deep' ? '（深度）' : '';
+  const analysisLabel = item.analysisMode === 'llm' ? `LLM 拆解${deepLabel}` : `模板拆解${deepLabel}`;
   const compCount = item.componentsDetected != null ? item.componentsDetected : '?';
   const thoughtCount = item.thoughtsDetected != null ? item.thoughtsDetected : '?';
 
@@ -254,7 +255,7 @@ function extractDiagramsFromCard(cardPath) {
  */
 function pushDiagramCard(item, channelId, platform = 'wechat') {
   if (!item || !channelId) return [];
-  if (item.routing !== 'engineering_decomposition') return [];
+  if (item.routing !== 'engineering_decomposition' && item.routing !== 'engineering_decomposition_deep') return [];
   if (item.status !== 'completed') return [];
   if (!item.cardPath) return [];
 

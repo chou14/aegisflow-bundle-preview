@@ -229,13 +229,9 @@ function cleanAndParseJson(rawOutput) {
   try {
     return JSON.parse(text);
   } catch (firstError) {
-    // 仅当是控制字符错误时才进行清洗；其他错误直接抛出
-    const isControlCharError =
-      firstError.message.includes('control character') ||
-      firstError.message.includes('Bad control');
-    if (!isControlCharError) {
-      throw firstError;
-    }
+    // 不再区分错误类型，统一进入清洗流程
+    // LLM 输出的 JSON 畸形原因多样（控制字符、截断、多余逗号等），
+    // 逐步清洗比直接抛出更实用
   }
 
   // 步骤 4: 仅在 JSON 字符串值内部替换/转义非法控制字符
@@ -249,6 +245,11 @@ function cleanAndParseJson(rawOutput) {
     });
   });
 
+  // 步骤 4.5: 全局清除残留控制字符
+  // 步骤 4 的正则无法匹配包含原始换行符的字符串值，导致控制字符残留。
+  // 此步骤对整个文本做一次全局清扫：保留 \n \r \t，将其余控制字符移除。
+  text = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+
   // 步骤 5: 再次解析
   try {
     return JSON.parse(text);
@@ -260,16 +261,23 @@ function cleanAndParseJson(rawOutput) {
     });
     try {
       return JSON.parse(aggressiveClean);
-    } catch (_) {
-      // 全部失败，给出上下文丰富的错误信息
-      const errorPos = secondError.message.match(/position (\d+)/);
-      const pos = errorPos ? Number(errorPos[1]) : null;
-      const context = pos !== null
-        ? `...${text.slice(Math.max(0, pos - 40), pos)} >>>HERE<<< ${text.slice(pos, pos + 80)}...`
-        : text.slice(0, 200);
-      throw new Error(
-        `JSON parse failed after cleaning: ${secondError.message}. Context near error: ${context}`
-      );
+    } catch (thirdError) {
+      // 全部清洗失败 -> 返回带原始文本的兜底对象，不抛异常
+      const parseError = `JSON parse failed after 3-level cleaning: ${secondError.message}`;
+      ingestLog('json-parse-fallback-raw', { error: parseError.slice(0, 500), textLength: text.length });
+      return {
+        _raw_text: text,
+        _parse_error: parseError,
+        problem: { surface_problem: 'LLM 输出解析失败，原始文本见下方', real_problem: '', target_users: [], success_metrics: [], competing_solutions: [] },
+        constraints: { runtime: '未知', deployment: '未分析', latency: '未分析', reliability: '未分析', cost: '未分析', privacy: '未分析', extensibility: '未分析', developer_experience: '未分析', license: '未检测' },
+        engineering_components: [],
+        engineering_thoughts: [],
+        architecture_flow: { inputs: [], core_modules: [], outputs: [], failure_modes: ['LLM 输出解析失败'] },
+        personal_os_mapping: { can_reuse: [], should_not_reuse: [], integration_mode: '解析失败，无法判断', risk: ['LLM 输出解析失败，结果不可信'] },
+        mermaid: { component_dag: '', runtime_sequence: '', data_flow: '' },
+        codex_deep_read: { worth: false, questions: [], files_to_read: [] },
+        uncertainty: [{ topic: '全局', why: 'LLM 输出 JSON 解析失败', what_needed: '检查 LLM 输出格式或增加清洗规则' }]
+      };
     }
   }
 }
@@ -731,6 +739,16 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
     `- **采集错误**：${(evidence.errors || []).length}`,
     ...(evidence.errors || []).slice(0, 5).map((e) => `  - ${e.source}: ${e.error}`),
     '',
+    ...(d._raw_text ? [
+      '## LLM 原始输出（JSON 解析失败，以下为清洗后文本）',
+      '',
+      '```',
+      String(d._raw_text).slice(0, 8000),
+      '```',
+      '',
+      `> 解析错误：${d._parse_error || '未知'}`,
+      ''
+    ] : []),
     '## 原始证据摘要',
     '',
     '```json',

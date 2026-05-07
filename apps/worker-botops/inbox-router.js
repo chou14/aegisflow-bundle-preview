@@ -186,6 +186,13 @@ function handleInbox(root, payload = {}) {
     if (event.status === 'pending') appendJsonl(paths.pendingPath, event);
 
     const items = extractedItemsForEvent(event);
+    // forceRouting 允许调用方覆盖默认 routing（如 /deeprepo 使用 engineering_decomposition_deep）
+    const forceRouting = payload.forceRouting || '';
+    if (forceRouting) {
+      for (const item of items) {
+        item.routing = forceRouting;
+      }
+    }
     for (const item of items) appendJsonl(paths.queuePath, item);
 
     return {

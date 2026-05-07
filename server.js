@@ -3253,6 +3253,18 @@ app.post('/api/bot/inbox', (req, res) => {
       extractedItems: result.extractedItems.length
     }));
     res.json(result);
+
+    // 即时触发消费：如果有队列项被写入，fire-and-forget 调用 consumeQueue
+    // 互斥锁保证不会与 scheduler 冲突；如果 scheduler 正在消费则跳过
+    if (result.extractedItems && result.extractedItems.length > 0) {
+      botopsWorker.consumeQueue({
+        date: new Date().toISOString().slice(0, 10),
+        dryRun: false,
+        maxItems: 1
+      }).catch((err) => {
+        writePersonalOsDiagnostic('botops.inbox', 'consume-trigger-failed', { error: String(err.message || err).slice(0, 300) });
+      });
+    }
   } catch (error) {
     writePersonalOsDiagnostic('botops.inbox', 'error', requestDiagnostics(req, {
       botopsError: error.botopsError || null
@@ -3355,6 +3367,77 @@ app.post('/api/bot/command', async (req, res) => {
       };
     } else if (command.command === 'repo' && !command.repoUrl) {
       execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /repo https://github.com/volcengine/OpenViking' };
+    } else if (command.command === 'deeprepo' && command.repoUrl) {
+      // /deeprepo <github_url> → 深度拆解，20 分钟超时
+      const inboxResult = botopsWorker.handleInbox(ROOT, {
+        platform: req.body?.platform || 'manual',
+        channelId: req.body?.channelId || 'deeprepo-command',
+        messageId: `deeprepo_cmd_${Date.now()}`,
+        sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
+        raw: {
+          text: command.repoUrl,
+          timestamp: new Date().toISOString()
+        },
+        extracted: {
+          links: [command.repoUrl],
+          commands: ['/deeprepo'],
+          mentionsBot: false
+        },
+        // 强制 routing 为 deep 模式
+        forceRouting: 'engineering_decomposition_deep'
+      });
+
+      const dryRun = req.body?.dryRun === true;
+      let workerResult = null;
+      if (!dryRun) {
+        try {
+          workerResult = botopsWorker.consumeQueue({
+            date: new Date().toISOString().slice(0, 10),
+            dryRun: false,
+            maxItems: 1
+          });
+          if (workerResult && workerResult.ok && workerResult.processed > 0) {
+            try {
+              botopsWorker.pushWorkerResults(
+                workerResult,
+                req.body?.channelId || '',
+                req.body?.platform || 'wechat'
+              );
+              for (const item of (workerResult.items || [])) {
+                botopsWorker.pushDecompositionSummary(
+                  item,
+                  req.body?.channelId || '',
+                  req.body?.platform || 'wechat'
+                );
+                botopsWorker.pushDiagramCard(
+                  item,
+                  req.body?.channelId || '',
+                  req.body?.platform || 'wechat'
+                );
+              }
+            } catch (_) {}
+          }
+        } catch (workerError) {
+          workerResult = { ok: false, error: String(workerError.message || workerError) };
+        }
+      }
+
+      execution = {
+        ok: true,
+        mode: dryRun ? 'dry_run' : 'queued',
+        repoUrl: command.repoUrl,
+        deepMode: true,
+        inboxStatus: inboxResult.status,
+        queueItemCount: inboxResult.extractedItems?.length || 0,
+        worker: workerResult
+          ? { processed: workerResult.processed, completed: workerResult.completed, failed: workerResult.failed }
+          : null,
+        hint: dryRun
+          ? `[dry-run] 已识别 ${command.repoUrl}（深度模式），未执行实际拆解。`
+          : `已加入深度拆解队列（20 分钟超时）：${command.repoUrl}`
+      };
+    } else if (command.command === 'deeprepo' && !command.repoUrl) {
+      execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /deeprepo https://github.com/volcengine/OpenViking' };
     } else if (command.command === 'consensus' && (req.body?.run === true || req.body?.dryRun === true || req.body?.mock === true)) {
       execution = await consensusEngine.runAndWriteConsensus(ROOT, {
         question: command.args || req.body?.question,
