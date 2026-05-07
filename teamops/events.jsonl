@@ -428,3 +428,14 @@
 {"type":"team_learning.candidates_generated","count":8,"at":"2026-05-06T15:48:33.454Z"}
 {"type":"retro.generated","id":"retro_2026-05-06","at":"2026-05-06T15:48:33.504Z"}
 {"type":"feishu.card.dry_run","kind":"team-task-card","path":"runtime/feishu-dryrun/2026-05-06-team-task-card.json","at":"2026-05-06T15:48:34.574Z"}
+{"type":"task.created","id":"task_20260507_001","at":"2026-05-07T15:15:47.230Z"}
+{"type":"feishu.card.dry_run","kind":"team-task-card","path":"runtime/feishu-dryrun/2026-05-07-team-task-card.json","at":"2026-05-07T15:15:47.291Z"}
+{"type":"standup.recorded","id":"standup_20260507_leader","date":"2026-05-07","member":"leader","at":"2026-05-07T15:15:47.354Z"}
+{"type":"feishu.card.dry_run","kind":"team-standup-card","path":"runtime/feishu-dryrun/2026-05-07-team-standup-card.json","at":"2026-05-07T15:15:47.362Z"}
+{"type":"review.created","id":"review_20260507_001","taskId":"task_20260502_001","at":"2026-05-07T15:15:47.417Z"}
+{"type":"feishu.card.dry_run","kind":"team-review-card","path":"runtime/feishu-dryrun/2026-05-07-team-review-card.json","at":"2026-05-07T15:15:47.418Z"}
+{"type":"risks.detected","date":"2026-05-07","count":74,"at":"2026-05-07T15:15:47.474Z"}
+{"type":"feishu.card.dry_run","kind":"team-risk-card","path":"runtime/feishu-dryrun/2026-05-07-team-risk-card.json","at":"2026-05-07T15:15:47.474Z"}
+{"type":"team_learning.candidates_generated","count":8,"at":"2026-05-07T15:15:47.528Z"}
+{"type":"retro.generated","id":"retro_2026-05-07","at":"2026-05-07T15:15:47.581Z"}
+{"type":"feishu.card.dry_run","kind":"team-task-card","path":"runtime/feishu-dryrun/2026-05-07-team-task-card.json","at":"2026-05-07T15:15:48.679Z"}

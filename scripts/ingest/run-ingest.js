@@ -195,6 +195,85 @@ function safeJson(value, fallback = '') {
   return String(value || fallback).replace(/"/g, '\\"').replace(/\n/g, '\\n');
 }
 
+/**
+ * 清洗 LLM 返回的原始文本，提取 JSON 并修复常见格式问题。
+ *
+ * 主要处理：
+ *   1. 从 markdown 代码块或 thinking 块中提取 JSON
+ *   2. 转义字符串值中的非法控制字符（DeepSeek thinking 模式常见问题）
+ *   3. 移除 JSON 中的 trailing commas
+ *
+ * @param {string} rawOutput - LLM 原始输出文本
+ * @returns {object} 解析后的 JSON 对象
+ */
+function cleanAndParseJson(rawOutput) {
+  let text = String(rawOutput || '').trim();
+
+  // 步骤 1: 提取 JSON 块
+  // 优先从 markdown ```json ... ``` 中提取
+  const mdJsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+  if (mdJsonMatch) {
+    text = mdJsonMatch[1].trim();
+  } else {
+    // 从第一个 { 到最后一个 }
+    const braceMatch = text.match(/(\{[\s\S]*\})/);
+    if (braceMatch) {
+      text = braceMatch[1].trim();
+    }
+  }
+
+  // 步骤 2: 移除 trailing commas（LLM 常见毛病）
+  text = text.replace(/,(\s*[}\]])/g, '$1');
+
+  // 步骤 3: 先尝试直接解析（大多数情况这里就成功了）
+  try {
+    return JSON.parse(text);
+  } catch (firstError) {
+    // 仅当是控制字符错误时才进行清洗；其他错误直接抛出
+    const isControlCharError =
+      firstError.message.includes('control character') ||
+      firstError.message.includes('Bad control');
+    if (!isControlCharError) {
+      throw firstError;
+    }
+  }
+
+  // 步骤 4: 仅在 JSON 字符串值内部替换/转义非法控制字符
+  // 匹配 JSON 字符串值："..."，正确处理转义引号
+  text = text.replace(/"((?:[^"\\]|\\.)*)"/g, (fullMatch) => {
+    return fullMatch.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, (char) => {
+      if (char === '\n') return '\\n';
+      if (char === '\r') return '\\r';
+      if (char === '\t') return '\\t';
+      return ''; // 移除其余控制字符
+    });
+  });
+
+  // 步骤 5: 再次解析
+  try {
+    return JSON.parse(text);
+  } catch (secondError) {
+    // 兜底：尝试用宽松方式（替换所有控制字符后解析）
+    const aggressiveClean = text.replace(/[\x00-\x1F\x7F]/g, (char) => {
+      if (char === '\n' || char === '\r' || char === '\t') return ' ';
+      return '';
+    });
+    try {
+      return JSON.parse(aggressiveClean);
+    } catch (_) {
+      // 全部失败，给出上下文丰富的错误信息
+      const errorPos = secondError.message.match(/position (\d+)/);
+      const pos = errorPos ? Number(errorPos[1]) : null;
+      const context = pos !== null
+        ? `...${text.slice(Math.max(0, pos - 40), pos)} >>>HERE<<< ${text.slice(pos, pos + 80)}...`
+        : text.slice(0, 200);
+      throw new Error(
+        `JSON parse failed after cleaning: ${secondError.message}. Context near error: ${context}`
+      );
+    }
+  }
+}
+
 // --- 通用 URL 采集（wiki 模式）---
 
 async function fetchUrl(url) {
@@ -272,11 +351,18 @@ function generateGithubDag(evidence) {
 }
 
 /**
- * 调用 LLM 进行工程拆解。
- * 返回结构化的 decomposition 对象。
+ * 调用 LLM 进行工程拆解，支持多模型降级链。
+ *
+ * providerChain 可以是：
+ *   1. 单配置对象 { provider, profileUsed, ... } — 向后兼容本地拆解
+ *   2. 数组 [{ provider, profileUsed, timeoutMs }] — 多模型降级链
+ *
+ * 遍历链中每个模型，任一成功即停止。全部失败才抛异常。
+ * 返回结果中含 completedByModel，告知用户是哪个模型完成的。
+ *
+ * @returns {{ decomposition: object, rawResponse: string, mode: string, completedByModel: string }}
  */
-async function callLLMDecomposition(evidence, providerConfig, decompositionPrompt) {
-  const provider = providerConfig.provider;
+async function callLLMDecomposition(evidence, providerChain, decompositionPrompt, channelId = '') {
   const promptContext = buildRepoMap
     ? buildRepoMap.buildPromptContext(evidence)
     : JSON.stringify(evidence, null, 2).slice(0, 8000);
@@ -284,54 +370,103 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
   const systemPrompt = decompositionPrompt;
   const userPrompt = promptContext;
 
-  try {
-    const { content: rawResponse, reasoningContent } = await providerResolver.callLLM(
-      provider,
-      systemPrompt,
-      userPrompt,
-      {
-        maxRetries: Number.isFinite(LLM_MAX_RETRIES) && LLM_MAX_RETRIES >= 0 ? LLM_MAX_RETRIES : 1,
-        requestTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) && LLM_REQUEST_TIMEOUT_MS >= 0 ? LLM_REQUEST_TIMEOUT_MS : 90000,
-        temperature: 0.2,
-        responseFormat: 'json_object',
-        maxTokens: LLM_MAX_TOKENS,
-        emit: (event, data) => {
-          ingestLog(`llm.${event}`, {
-            profile: providerConfig.profileUsed || provider?.profileKey || '',
-            baseUrl: provider?.baseUrl || '',
-            model: provider?.model || '',
-            ...data
-          });
-        }
-      }
-    );
-
-    if (reasoningContent) {
-      ingestLog('llm.reasoning-content-received', { chars: reasoningContent.length });
-    }
-
-    // 尝试解析 JSON
-    let parsed;
-    try {
-      parsed = JSON.parse(rawResponse);
-    } catch (_) {
-      // 尝试从文本中提取 JSON
-      const jsonMatch = rawResponse.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
-      } else {
-        throw new Error('LLM response is not valid JSON');
-      }
-    }
-
-    return {
-      decomposition: parsed,
-      rawResponse: rawResponse.slice(0, 500),
-      mode: 'llm'
-    };
-  } catch (error) {
-    throw new Error(`LLM decomposition failed: ${String(error.message || error).slice(0, 300)}`);
+  // 归一化为数组
+  const chain = Array.isArray(providerChain) ? providerChain : [providerChain];
+  if (chain.length === 0) {
+    throw new Error('No provider configured for LLM decomposition');
   }
+
+  const repoName = evidence.meta?.full_name || evidence.target?.repo || 'unknown';
+  const errors = [];
+
+  for (let i = 0; i < chain.length; i += 1) {
+    const entry = chain[i];
+    const provider = entry.provider;
+    const profileUsed = entry.profileUsed || provider?.profileKey || 'unknown';
+    const modelName = provider?.model || 'unknown';
+    const timeoutMs = Number.isFinite(entry.timeoutMs) && entry.timeoutMs > 0
+      ? entry.timeoutMs
+      : 180000;
+
+    const attemptLabel = chain.length > 1 ? ` (${i + 1}/${chain.length})` : '';
+    ingestLog('llm.model-attempt', {
+      profile: profileUsed,
+      model: modelName,
+      baseUrl: provider?.baseUrl || '',
+      attempt: i + 1,
+      totalChain: chain.length,
+      timeoutMs
+    });
+    notifyProgress(channelId, `🤖 调用 ${modelName}${attemptLabel} 拆解 ${repoName}…`);
+
+    try {
+      const { content: rawResponse, reasoningContent } = await providerResolver.callLLM(
+        provider,
+        systemPrompt,
+        userPrompt,
+        {
+          maxRetries: 0, // 降级链自身处理重试，不交给 callLLM
+          requestTimeoutMs: timeoutMs,
+          temperature: 0.2,
+          responseFormat: 'json_object',
+          maxTokens: LLM_MAX_TOKENS,
+          emit: (event, data) => {
+            ingestLog(`llm.${event}`, {
+              profile: profileUsed,
+              baseUrl: provider?.baseUrl || '',
+              model: modelName,
+              ...data
+            });
+          }
+        }
+      );
+
+      if (reasoningContent) {
+        ingestLog('llm.reasoning-content-received', {
+          profile: profileUsed,
+          chars: reasoningContent.length
+        });
+      }
+
+      // JSON 解析（经过控制字符清洗）
+      const parsed = cleanAndParseJson(rawResponse);
+      ingestLog('llm.model-succeeded', {
+        profile: profileUsed,
+        model: modelName,
+        attempt: i + 1
+      });
+      notifyProgress(channelId, `✅ ${modelName} 拆解 ${repoName} 成功`);
+
+      return {
+        decomposition: parsed,
+        rawResponse: rawResponse.slice(0, 500),
+        mode: 'llm',
+        completedByModel: modelName,
+        completedByProfile: profileUsed
+      };
+    } catch (error) {
+      const errMsg = String(error.message || error).slice(0, 300);
+      ingestLog('llm.model-failed', {
+        profile: profileUsed,
+        model: modelName,
+        attempt: i + 1,
+        error: errMsg
+      });
+      errors.push({ model: modelName, profile: profileUsed, error: errMsg });
+
+      // 还有下一个模型 → 通知切换
+      if (i + 1 < chain.length) {
+        const nextModel = chain[i + 1].provider?.model || 'next';
+        notifyProgress(channelId, `⚠️ ${modelName} 失败（${errMsg.slice(0, 80)}），切换 ${nextModel}…`);
+        // 短暂间隔避免触发 rate limit
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  }
+
+  // 全部模型失败
+  const summary = errors.map((e) => `${e.model}: ${e.error}`).join(' | ');
+  throw new Error(`All ${chain.length} model(s) failed: ${summary}`);
 }
 
 /**
@@ -838,32 +973,38 @@ async function runIngest(options = {}) {
       };
     }
 
-    // 解析模型配置
-    const modelConfig = providerResolver.resolveForDecomposition(profile);
-    resultMeta.modelProfile = modelConfig.profileUsed || profile;
-    ingestLog('model-profile-resolved', {
+    // 解析模型降级链
+    const fallbackChain = providerResolver.resolveFallbackChain();
+    if (fallbackChain.length > 0) {
+      resultMeta.analysisMode = 'llm';
+      resultMeta.modelProfile = fallbackChain.map((e) => e.profileUsed).join(',');
+    } else {
+      // 降级链为空时尝试旧的单模型解析
+      const modelConfig = providerResolver.resolveForDecomposition(profile);
+      if (modelConfig.canCallLLM) {
+        fallbackChain.push({ provider: modelConfig.provider, profileUsed: modelConfig.profileUsed || profile, timeoutMs: 180000 });
+        resultMeta.analysisMode = 'llm';
+        resultMeta.modelProfile = modelConfig.profileUsed || profile;
+      }
+    }
+
+    ingestLog('model-fallback-chain-resolved', {
       runId,
-      requestedProfile: profile,
-      profileUsed: modelConfig.profileUsed || modelConfig.provider?.profileKey || profile,
-      canCallLLM: modelConfig.canCallLLM,
-      mode: modelConfig.mode,
-      reason: modelConfig.reason,
-      baseUrl: modelConfig.provider?.baseUrl || '',
-      model: modelConfig.provider?.model || ''
+      chainLength: fallbackChain.length,
+      chain: fallbackChain.map((e) => ({ profile: e.profileUsed, model: e.provider?.model || '', timeoutMs: e.timeoutMs }))
     });
 
-    if (!modelConfig.canCallLLM) {
-      ingestLog('llm-required-no-fallback', { runId, repo: parsed.fullName, profile, reason: modelConfig.reason });
+    if (fallbackChain.length === 0) {
+      ingestLog('llm-required-no-fallback', { runId, repo: parsed.fullName, profile, reason: 'No model in fallback chain has API key' });
       if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
-        throw new Error(`工程拆解需要可用 LLM，已禁止 fallback：${modelConfig.reason || 'model profile not callable'}`);
+        throw new Error(`工程拆解需要可用 LLM，已禁止 fallback：no model in fallback chain has API key`);
       }
       resultMeta.analysisMode = 'fallback_template';
-    } else {
-      resultMeta.analysisMode = 'llm';
     }
 
     // 采集证据
     ingestLog('evidence-fetch-started', { runId, repo: parsed.fullName });
+    notifyProgress(channelId, `📡 正在采集 ${parsed.fullName} 仓库元数据…`);
     let evidence;
     try {
       evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
@@ -874,8 +1015,10 @@ async function runIngest(options = {}) {
         keyDirs: evidence.key_dirs || [],
         errors: evidence.errors || []
       });
+      notifyProgress(channelId, `📡 ${parsed.fullName} 证据采集完成：${(evidence.root_tree || []).length} 项`);
     } catch (err) {
       ingestLog('evidence-fetch-failed', { runId, repo: parsed.fullName }, err);
+      notifyProgress(channelId, `❌ ${parsed.fullName} 证据采集失败`);
       return {
         ok: false,
         date,
@@ -890,13 +1033,16 @@ async function runIngest(options = {}) {
 
     // 执行拆解
     let decomposition;
+    let completedByModel = '';
     ingestLog('decomposition-started', { runId, repo: parsed.fullName, analysisMode: resultMeta.analysisMode });
-    notifyProgress(channelId, `🔍 开始 LLM 工程拆解：${parsed.fullName}`);
+    notifyProgress(channelId, `🔍 开始工程拆解：${parsed.fullName}（${fallbackChain.length} 模型降级链）`);
 
-    if (resultMeta.analysisMode === 'llm') {
+    if (resultMeta.analysisMode === 'llm' && fallbackChain.length > 0) {
       try {
-        const result = await callLLMDecomposition(evidence, modelConfig, decompositionPrompt);
+        const result = await callLLMDecomposition(evidence, fallbackChain, decompositionPrompt, channelId);
         decomposition = result.decomposition;
+        completedByModel = result.completedByModel || fallbackChain[0].provider?.model || '';
+        resultMeta.completedByModel = completedByModel;
         const compLen = (decomposition.engineering_components || []).length;
         const thoughtLen = (decomposition.engineering_thoughts || []).length;
         const uncertLen = (decomposition.uncertainty || []).length;
@@ -904,14 +1050,15 @@ async function runIngest(options = {}) {
           runId,
           repo: parsed.fullName,
           components: compLen,
-          thoughts: thoughtLen
+          thoughts: thoughtLen,
+          completedByModel
         });
-        notifyProgress(channelId, `🧠 LLM 拆解完成：${parsed.fullName} — ${compLen} 工程组件, ${thoughtLen} 工程思想, ${uncertLen} 不确定点`);
+        notifyProgress(channelId, `🧠 拆解完成：${parsed.fullName} — ${compLen} 组件, ${thoughtLen} 思想, ${uncertLen} 不确定点 | 完成模型：${completedByModel}`);
       } catch (err) {
         ingestLog('llm-decomposition-failed-no-fallback', { runId, repo: parsed.fullName }, err);
-        notifyProgress(channelId, `❌ LLM 拆解失败：${parsed.fullName} — ${String(err.message || err).slice(0, 200)}`);
+        notifyProgress(channelId, `❌ 拆解失败：${parsed.fullName} — 全部 ${fallbackChain.length} 个模型均失败`);
         if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
-          throw new Error(`LLM 拆解失败，已禁止 fallback：${String(err.message || err).slice(0, 500)}`);
+          throw new Error(`LLM 拆解失败，全部 ${fallbackChain.length} 模型均失败：${String(err.message || err).slice(0, 500)}`);
         }
         resultMeta.analysisMode = 'fallback_template';
         resultMeta.modelProfile = 'dev-fallback';
@@ -990,9 +1137,11 @@ async function runIngest(options = {}) {
       mode: 'engineering-decomposition',
       analysisMode: resultMeta.analysisMode,
       componentsDetected: compDetected,
+      completedByModel: completedByModel || resultMeta.completedByModel || '',
       evidenceErrors: (evidence.errors || []).length
     });
-    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想 → knowledge/daily-reading/repo-cards/`);
+    const completedByMsg = completedByModel ? ` | 完成模型：${completedByModel}` : '';
+    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想${completedByMsg} → knowledge/daily-reading/repo-cards/`);
     return {
       ok: true,
       date,
@@ -1003,6 +1152,7 @@ async function runIngest(options = {}) {
       analysisMode: resultMeta.analysisMode,
       analysisQuality: resultMeta.analysisMode === 'llm' ? 'normal' : 'low',
       modelProfile: resultMeta.modelProfile,
+      completedByModel: completedByModel || resultMeta.completedByModel || '',
       cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
       ingestedPath: path.relative(ROOT, ingestedPath).replace(/\\/g, '/'),
       componentsDetected: (decomposition.engineering_components || []).length,

@@ -19,7 +19,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -78,67 +78,126 @@ function workerLog(event, details = {}, error = null) {
 
 /**
  * 调用 run-ingest.js 对 GitHub URL 进行工程拆解。
- * @returns {{ ok: boolean, result: object|null, error: string|null }}
+ * 使用 spawn 异步执行，流式捕获 stdout/stderr，实时输出进度日志。
+ * @returns {Promise<{ ok: boolean, result: object|null, error: string|null }>}
  */
 function runEngineeringDecomposition(item) {
-  const url = item.url;
-  if (!url) {
-    return { ok: false, result: null, error: 'Missing URL in queue item' };
-  }
+  return new Promise((resolve) => {
+    const url = item.url;
+    if (!url) {
+      resolve({ ok: false, result: null, error: 'Missing URL in queue item' });
+      return;
+    }
 
-  workerLog('decomposition-start', { itemId: item.id, url });
+    workerLog('decomposition-start', { itemId: item.id, url });
 
-  const spawnOpts = {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: { ...process.env },
-    maxBuffer: 10 * 1024 * 1024
-  };
-  if (WORKER_TIMEOUT_MS > 0) {
-    spawnOpts.timeout = WORKER_TIMEOUT_MS;
-  }
+    const args = [
+      path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
+      '--url', url,
+      '--mode', 'engineering-decomposition'
+    ];
+    if (item.channelId) {
+      args.push('--channel-id', item.channelId);
+    }
 
-  const args = [
-    path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
-    '--url', url,
-    '--mode', 'engineering-decomposition'
-  ];
-  if (item.channelId) {
-    args.push('--channel-id', item.channelId);
-  }
-
-  const result = spawnSync(
-    process.execPath,
-    args,
-    spawnOpts
-  );
-
-  if (result.status !== 0) {
-    const errorMsg = result.stderr ? result.stderr.slice(0, 1000) : `Exit code ${result.status}`;
-    workerLog('decomposition-failed', { itemId: item.id, url, exitCode: result.status }, new Error(errorMsg));
-    return { ok: false, result: null, error: errorMsg };
-  }
-
-  try {
-    const parsed = JSON.parse(result.stdout || '{}');
-    workerLog('decomposition-completed', {
-      itemId: item.id,
-      url,
-      cardPath: parsed.cardPath || '',
-      analysisMode: parsed.analysisMode || '',
-      componentsDetected: parsed.componentsDetected || 0
+    const child = spawn(process.execPath, args, {
+      cwd: ROOT,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe']
     });
-    return { ok: true, result: parsed, error: null };
-  } catch (parseError) {
-    workerLog('decomposition-parse-error', { itemId: item.id, stdout: (result.stdout || '').slice(0, 500) }, parseError);
-    return { ok: true, result: { raw: result.stdout }, error: null };
-  }
+
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      stdout += text;
+      // 流式输出到 worker 日志
+      const lines = text.trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.event || parsed.ok !== undefined) {
+            workerLog('ingest-stream', { itemId: item.id, event: parsed.event || 'result', ok: parsed.ok, model: parsed.completedByModel || parsed.modelProfile || '' });
+          }
+        } catch (_) {
+          // 非 JSON 行，忽略
+        }
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      stderr += text;
+      // stderr 上可能有 ingest 日志，记录关键行
+      const lines = text.trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        if (line.includes('[ingest]')) {
+          workerLog('ingest-progress', { itemId: item.id, line: line.slice(0, 300) });
+        }
+      }
+    });
+
+    // 超时控制
+    let timedOut = false;
+    let timer = null;
+    if (WORKER_TIMEOUT_MS > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGTERM');
+        // 给 5s 时间优雅退出，再 SIGKILL
+        setTimeout(() => {
+          if (!child.killed) child.kill('SIGKILL');
+        }, 5000);
+      }, WORKER_TIMEOUT_MS);
+    }
+
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+
+      if (timedOut) {
+        const errorMsg = `Worker timeout after ${WORKER_TIMEOUT_MS}ms`;
+        workerLog('decomposition-timeout', { itemId: item.id, url, timeoutMs: WORKER_TIMEOUT_MS });
+        resolve({ ok: false, result: null, error: errorMsg });
+        return;
+      }
+
+      if (code !== 0) {
+        const errorMsg = stderr ? stderr.slice(0, 1000) : `Exit code ${code}`;
+        workerLog('decomposition-failed', { itemId: item.id, url, exitCode: code }, new Error(errorMsg));
+        resolve({ ok: false, result: null, error: errorMsg });
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(stdout.trim() || '{}');
+        workerLog('decomposition-completed', {
+          itemId: item.id,
+          url,
+          cardPath: parsed.cardPath || '',
+          analysisMode: parsed.analysisMode || '',
+          componentsDetected: parsed.componentsDetected || 0,
+          completedByModel: parsed.completedByModel || ''
+        });
+        resolve({ ok: true, result: parsed, error: null });
+      } catch (parseError) {
+        workerLog('decomposition-parse-error', { itemId: item.id, stdout: stdout.slice(0, 500) }, parseError);
+        resolve({ ok: true, result: { raw: stdout }, error: null });
+      }
+    });
+
+    child.on('error', (err) => {
+      if (timer) clearTimeout(timer);
+      workerLog('decomposition-spawn-error', { itemId: item.id, url }, err);
+      resolve({ ok: false, result: null, error: `Spawn error: ${err.message}` });
+    });
+  });
 }
 
 /**
  * 处理单个队列项。
  */
-function processItem(item) {
+async function processItem(item) {
   const routing = item.routing || 'unknown';
 
   switch (routing) {
@@ -150,7 +209,7 @@ function processItem(item) {
           processedAt: nowIso()
         };
       }
-      const decompResult = runEngineeringDecomposition(item);
+      const decompResult = await runEngineeringDecomposition(item);
       return {
         status: decompResult.ok ? 'completed' : 'failed',
         routing,
@@ -207,17 +266,18 @@ function consumeQueue(options = {}) {
   // 互斥锁：防止 scheduler 和手动触发同时消费导致重复
   if (_consuming) {
     workerLog('consume-skipped', { reason: 'Another consume in progress' });
-    return { ok: true, date: options.date || todayKey(), processed: 0, reason: 'Another consume in progress', items: [] };
+    return Promise.resolve({ ok: true, date: options.date || todayKey(), processed: 0, reason: 'Another consume in progress', items: [] });
   }
   _consuming = true;
   try {
-    return _consumeQueueInner(options);
-  } finally {
+    return _consumeQueueInner(options).finally(() => { _consuming = false; });
+  } catch (_) {
     _consuming = false;
+    throw _;
   }
 }
 
-function _consumeQueueInner(options = {}) {
+async function _consumeQueueInner(options = {}) {
   const dateKey = options.date || todayKey();
   const dryRun = options.dryRun === true;
   const maxItems = Number(options.maxItems || 5);
@@ -301,7 +361,7 @@ function _consumeQueueInner(options = {}) {
       startedAt: nowIso()
     });
 
-    const processResult = processItem(item);
+    const processResult = await processItem(item);
     const finalResult = {
       id: item.id,
       type: item.type,
