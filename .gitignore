@@ -4,6 +4,10 @@
 .codebuddy/
 .agents/
 
+# Python bytecode cache
+__pycache__/
+*.pyc
+
 # Never commit installed dependency directories or runtime output.
 node_modules/
 logs/
