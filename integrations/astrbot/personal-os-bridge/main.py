@@ -133,7 +133,7 @@ class PersonalOSBridge(Star):
             "chat_endpoint": personal_os.get("chat_endpoint", "/api/bot/chat"),
             "outbox_endpoint": personal_os.get("outbox_endpoint", "/api/bot/outbox"),
             "api_token": _env(personal_os.get("api_token", "")),
-            "dry_run": personal_os.get("dry_run", True),
+            "dry_run": personal_os.get("dry_run", False),
         }
 
     def _get(self, endpoint: str, params: Dict[str, str] = None) -> Dict[str, Any]:
