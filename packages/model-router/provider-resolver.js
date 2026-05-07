@@ -202,6 +202,7 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
     requestTimeoutMs = 120000,
     temperature = 0.2,
     responseFormat = null,
+    maxTokens = 0,
     emit = null
   } = options;
 
@@ -225,6 +226,10 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
       // DeepSeek 思考模式：附加 reasoning_effort
       if (provider.enableThinking && provider.reasoningEffort) {
         body.reasoning_effort = provider.reasoningEffort;
+      }
+
+      if (maxTokens > 0) {
+        body.max_tokens = maxTokens;
       }
 
       if (responseFormat === 'json_object') {

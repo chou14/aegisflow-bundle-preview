@@ -36,6 +36,14 @@ const LLM_REQUEST_TIMEOUT_MS = (process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== 
   ? Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS)
   : 90000;
 const LLM_MAX_RETRIES = Number(process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES || 1);
+const LLM_MAX_TOKENS = (() => {
+  const env = process.env.AEGISFLOW_INGEST_LLM_MAX_TOKENS;
+  if (env !== undefined && env !== '') {
+    const v = Number(env);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return 16384;
+})();
 const INGEST_TRACE_ID = String(process.env.AEGISFLOW_INGEST_TRACE_ID || '').trim();
 const ALLOW_DEV_FALLBACK = String(process.env.AEGISFLOW_ALLOW_DEV_FALLBACK || '0') === '1';
 const STRICT_NO_FALLBACK = String(process.env.AEGISFLOW_STRICT_NO_FALLBACK || '1') !== '0';
@@ -257,6 +265,7 @@ async function callLLMDecomposition(evidence, providerConfig, decompositionPromp
         requestTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) && LLM_REQUEST_TIMEOUT_MS >= 0 ? LLM_REQUEST_TIMEOUT_MS : 90000,
         temperature: 0.2,
         responseFormat: 'json_object',
+        maxTokens: LLM_MAX_TOKENS,
         emit: (event, data) => {
           ingestLog(`llm.${event}`, {
             profile: providerConfig.profileUsed || provider?.profileKey || '',
