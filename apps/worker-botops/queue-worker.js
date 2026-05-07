@@ -27,7 +27,8 @@ const QUEUE_DIR = path.join(ROOT, 'runtime', 'botops', 'queue');
 const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 const LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'botops');
 // 0 或未设置 → 不设超时（不推荐在同步 HTTP handler 中使用）；正数则为毫秒超时
-const WORKER_TIMEOUT_MS = Number(process.env.BOTOPS_WORKER_TIMEOUT_MS || 0);
+// 默认 600000ms（10 分钟），覆盖 deepseek thinking 模式下的长推理时间
+const WORKER_TIMEOUT_MS = Number(process.env.BOTOPS_WORKER_TIMEOUT_MS || 600000);
 
 function nowIso() {
   return new Date().toISOString();
@@ -200,8 +201,23 @@ function processItem(item) {
  * @returns {Object} 处理摘要
  */
 const MAX_RETRIES = 3;
+let _consuming = false;
 
 function consumeQueue(options = {}) {
+  // 互斥锁：防止 scheduler 和手动触发同时消费导致重复
+  if (_consuming) {
+    workerLog('consume-skipped', { reason: 'Another consume in progress' });
+    return { ok: true, date: options.date || todayKey(), processed: 0, reason: 'Another consume in progress', items: [] };
+  }
+  _consuming = true;
+  try {
+    return _consumeQueueInner(options);
+  } finally {
+    _consuming = false;
+  }
+}
+
+function _consumeQueueInner(options = {}) {
   const dateKey = options.date || todayKey();
   const dryRun = options.dryRun === true;
   const maxItems = Number(options.maxItems || 5);
@@ -226,13 +242,22 @@ function consumeQueue(options = {}) {
 
   const items = readJsonl(queuePath);
 
-  // 从 results 文件获取已处理条目 ID，防止重复处理
+  // 从 results 文件获取已处理条目 ID 和已成功处理的 URL，防止重复处理
   const existingResults = fs.existsSync(resultPath) ? readJsonl(resultPath) : [];
   const processedIds = new Set(existingResults.map((r) => r.id));
+  const completedUrls = new Set(
+    existingResults.filter((r) => r.status === 'completed' && r.url).map((r) => r.url)
+  );
 
-  // 筛出待处理条目：排除已处理、已达重试上限的条目
+  // 筛出待处理条目：排除已处理、已达重试上限、URL 已成功处理的条目
   const pending = items.filter((item) => {
     if (processedIds.has(item.id)) return false;
+    if (item.url && completedUrls.has(item.url)) {
+      // URL 已成功处理，直接标记为去重跳过
+      item.status = 'deduplicated';
+      item.deduplicatedAt = nowIso();
+      return false;
+    }
     const retryCount = item.retryCount || 0;
     if (item.status === 'failed_final') return false;
     if (retryCount >= MAX_RETRIES) return false;

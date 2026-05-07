@@ -3274,7 +3274,7 @@ app.post('/api/bot/command', async (req, res) => {
       ...(req.body || {}),
       text: commandText,
       command: commandName || req.body?.command,
-      dryRun: req.body?.dryRun !== false
+      dryRun: req.body?.dryRun === true
     });
     const command = routeResult.command;
     let execution = null;
@@ -3284,7 +3284,7 @@ app.post('/api/bot/command', async (req, res) => {
     } else if (command.command === 'trend') {
       execution = await botopsWorker.runTrend(ROOT, {
         source: req.body?.source || command.args || 'trendshift',
-        dryRun: req.body?.dryRun !== false
+        dryRun: req.body?.dryRun === true
       });
     } else if (command.command === 'repo' && command.repoUrl) {
       // /repo <github_url> → 提交到 inbox 生成队列项，然后触发 worker
@@ -3304,7 +3304,7 @@ app.post('/api/bot/command', async (req, res) => {
         }
       });
 
-      const dryRun = req.body?.dryRun !== false;
+      const dryRun = req.body?.dryRun === true;
       let workerResult = null;
       if (!dryRun) {
         try {
@@ -5148,4 +5148,29 @@ server.listen(PORT, () => {
   }
   recoverStaleSessions();
   console.log(`AegisFlow Forge Bundle listening at http://127.0.0.1:${PORT}`);
+
+  // BotOps 队列定时消费：每 5 分钟扫描一次 pending 队列项
+  const BOTOPS_QUEUE_INTERVAL_MS = Number(process.env.BOTOPS_QUEUE_INTERVAL_MS || 5 * 60 * 1000);
+  if (BOTOPS_QUEUE_INTERVAL_MS > 0) {
+    const consumeBotopsQueue = () => {
+      try {
+        const result = botopsWorker.consumeQueue({
+          date: new Date().toISOString().slice(0, 10),
+          dryRun: false,
+          maxItems: 3
+        });
+        if (result && result.processed > 0) {
+          console.log(`[botops-scheduler] consumed ${result.processed} items, completed=${result.completed}, failed=${result.failed}`);
+        }
+      } catch (err) {
+        console.error(`[botops-scheduler] error: ${err.message}`);
+      }
+    };
+    // 启动后 30 秒执行首次消费，之后按间隔定时执行
+    setTimeout(() => {
+      consumeBotopsQueue();
+      setInterval(consumeBotopsQueue, BOTOPS_QUEUE_INTERVAL_MS);
+    }, 30_000);
+    console.log(`[botops-scheduler] enabled, interval=${BOTOPS_QUEUE_INTERVAL_MS}ms`);
+  }
 });

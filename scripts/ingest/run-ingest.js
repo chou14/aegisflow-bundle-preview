@@ -35,7 +35,7 @@ const DIAGNOSTIC_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
 const OUTBOX_DIR = path.join(ROOT, 'runtime', 'botops', 'outbox');
 const LLM_REQUEST_TIMEOUT_MS = (process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== undefined && process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== '')
   ? Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS)
-  : 90000;
+  : 300000;
 const LLM_MAX_RETRIES = Number(process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES || 1);
 const LLM_MAX_TOKENS = (() => {
   const env = process.env.AEGISFLOW_INGEST_LLM_MAX_TOKENS;
