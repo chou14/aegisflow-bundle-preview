@@ -111,58 +111,54 @@ function normalizeBotInboxEvent(payload = {}) {
 function extractedItemsForEvent(event) {
   const items = [];
   const baseStatus = event.status === 'pending' ? 'pending' : 'queued';
+  const commonFields = {
+    sourceEventId: event.id,
+    channelId: event.channelId || '',
+    platform: event.platform || 'manual',
+    status: baseStatus,
+    publish: false,
+    createdAt: nowIso()
+  };
   for (const url of event.extracted.githubRepos || []) {
     items.push({
       id: `item_${crypto.randomUUID()}`,
-      sourceEventId: event.id,
+      ...commonFields,
       type: 'github_repo',
       url,
       priority: 'P1',
-      routing: 'engineering_decomposition',
-      status: baseStatus,
-      publish: false,
-      createdAt: nowIso()
+      routing: 'engineering_decomposition'
     });
   }
   for (const url of (event.extracted.links || []).filter((link) => !(event.extracted.githubRepos || []).includes(link))) {
     items.push({
       id: `item_${crypto.randomUUID()}`,
-      sourceEventId: event.id,
+      ...commonFields,
       type: 'link',
       url,
       priority: 'P2',
-      routing: 'save_or_digest',
-      status: baseStatus,
-      publish: false,
-      createdAt: nowIso()
+      routing: 'save_or_digest'
     });
   }
   for (const rawCommand of event.extracted.commands || []) {
     const route = routeCommand({ raw: rawCommand, text: rawCommand });
     items.push({
       id: `item_${crypto.randomUUID()}`,
-      sourceEventId: event.id,
+      ...commonFields,
       type: 'command',
       text: rawCommand,
       command: route.command,
       args: route.args,
-      routing: route.routing,
-      status: baseStatus,
-      publish: false,
-      createdAt: nowIso()
+      routing: route.routing
     });
   }
   if (event.extracted.question && !items.some((item) => item.type === 'command')) {
     items.push({
       id: `item_${crypto.randomUUID()}`,
-      sourceEventId: event.id,
+      ...commonFields,
       type: 'question',
       text: event.raw.text,
       priority: 'P2',
-      routing: 'ask_or_consensus',
-      status: baseStatus,
-      publish: false,
-      createdAt: nowIso()
+      routing: 'ask_or_consensus'
     });
   }
   return items;

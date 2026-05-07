@@ -97,13 +97,18 @@ function runEngineeringDecomposition(item) {
     spawnOpts.timeout = WORKER_TIMEOUT_MS;
   }
 
+  const args = [
+    path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
+    '--url', url,
+    '--mode', 'engineering-decomposition'
+  ];
+  if (item.channelId) {
+    args.push('--channel-id', item.channelId);
+  }
+
   const result = spawnSync(
     process.execPath,
-    [
-      path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
-      '--url', url,
-      '--mode', 'engineering-decomposition'
-    ],
+    args,
     spawnOpts
   );
 

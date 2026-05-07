@@ -32,6 +32,7 @@ const OUTPUT_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
 const REPO_CARDS_DIR = path.join(OUTPUT_DIR, 'repo-cards');
 const INGESTED_DIR = path.join(OUTPUT_DIR, 'ingested');
 const DIAGNOSTIC_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
+const OUTBOX_DIR = path.join(ROOT, 'runtime', 'botops', 'outbox');
 const LLM_REQUEST_TIMEOUT_MS = (process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== undefined && process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS !== '')
   ? Number(process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS)
   : 90000;
@@ -134,6 +135,34 @@ function ingestLog(event, details = {}, error = null) {
   if (error || /fail|error|timeout/i.test(event)) console.error(line);
   else console.error(line);
   return entry.id;
+}
+
+/**
+ * 将进度通知写入 outbox，供 AstrBot 轮询推送到微信。
+ *
+ * 仅在 channelId 存在时触发，避免独立 CLI 调用时产生脏数据。
+ * 写入失败不阻塞主流程。
+ *
+ * @param {string} channelId - 目标会话 ID（来自 queue 项的 channelId）
+ * @param {string} text - 消息文本（限 2000 字符）
+ */
+function notifyProgress(channelId, text) {
+  if (!channelId || !text) return;
+  try {
+    const entry = {
+      id: crypto.randomUUID(),
+      platform: 'wechat',
+      channelId: String(channelId),
+      text: String(text).slice(0, 2000),
+      createdAt: nowIso(),
+      delivered: false
+    };
+    ensureDir(OUTBOX_DIR);
+    const outboxPath = path.join(OUTBOX_DIR, `${todayKey()}.jsonl`);
+    fs.appendFileSync(outboxPath, `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch (_) {
+    // outbox 写入失败不阻塞拆解
+  }
 }
 
 function sha(value) {
@@ -652,7 +681,8 @@ async function runIngest(options = {}) {
     mode = 'wiki',
     date = todayKey(),
     dryRun = false,
-    profile = 'repo-analyzer'
+    profile = 'repo-analyzer',
+    channelId = ''
   } = options;
 
   const runId = ingestLog('run-started', {
@@ -861,19 +891,25 @@ async function runIngest(options = {}) {
     // 执行拆解
     let decomposition;
     ingestLog('decomposition-started', { runId, repo: parsed.fullName, analysisMode: resultMeta.analysisMode });
+    notifyProgress(channelId, `🔍 开始 LLM 工程拆解：${parsed.fullName}`);
 
     if (resultMeta.analysisMode === 'llm') {
       try {
         const result = await callLLMDecomposition(evidence, modelConfig, decompositionPrompt);
         decomposition = result.decomposition;
+        const compLen = (decomposition.engineering_components || []).length;
+        const thoughtLen = (decomposition.engineering_thoughts || []).length;
+        const uncertLen = (decomposition.uncertainty || []).length;
         ingestLog('llm-decomposition-completed', {
           runId,
           repo: parsed.fullName,
-          components: (decomposition.engineering_components || []).length,
-          thoughts: (decomposition.engineering_thoughts || []).length
+          components: compLen,
+          thoughts: thoughtLen
         });
+        notifyProgress(channelId, `🧠 LLM 拆解完成：${parsed.fullName} — ${compLen} 工程组件, ${thoughtLen} 工程思想, ${uncertLen} 不确定点`);
       } catch (err) {
         ingestLog('llm-decomposition-failed-no-fallback', { runId, repo: parsed.fullName }, err);
+        notifyProgress(channelId, `❌ LLM 拆解失败：${parsed.fullName} — ${String(err.message || err).slice(0, 200)}`);
         if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
           throw new Error(`LLM 拆解失败，已禁止 fallback：${String(err.message || err).slice(0, 500)}`);
         }
@@ -946,14 +982,17 @@ async function runIngest(options = {}) {
     });
 
     // 返回结果
+    const compDetected = (decomposition.engineering_components || []).length;
+    const thoughtDetected = (decomposition.engineering_thoughts || []).length;
     ingestLog('run-completed', {
       runId,
       repo: parsed.fullName,
       mode: 'engineering-decomposition',
       analysisMode: resultMeta.analysisMode,
-      componentsDetected: (decomposition.engineering_components || []).length,
+      componentsDetected: compDetected,
       evidenceErrors: (evidence.errors || []).length
     });
+    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想 → knowledge/daily-reading/repo-cards/`);
     return {
       ok: true,
       date,
@@ -1144,6 +1183,7 @@ function showHelp() {
     '  --date <YYYY-MM-DD>      日期（默认当天）',
     '  --dry-run                不调用外部 API，仅验证参数',
     '  --profile <name>         工程拆解使用的 model profile（默认 repo-analyzer）',
+    '  --channel-id <id>        微信会话 ID，用于推送过程通知到 outbox',
     '  --help                   显示此帮助信息',
     '',
     'Examples:',
@@ -1170,6 +1210,7 @@ function parseArgs(argv) {
     else if (arg === '--date') options.date = argv[++i];
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--profile') options.profile = argv[++i];
+    else if (arg === '--channel-id') options.channelId = argv[++i];
   }
   return options;
 }
