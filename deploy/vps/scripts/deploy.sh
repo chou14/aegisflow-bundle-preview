@@ -23,7 +23,7 @@ docker compose up -d --build
 sleep 5
 
 # 健康检查
-HEALTH=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/healthz || echo "000")
+HEALTH=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4338/healthz || echo "000")
 if [[ "$HEALTH" == "200" ]]; then
   echo "部署成功，/healthz 返回 200"
 else
