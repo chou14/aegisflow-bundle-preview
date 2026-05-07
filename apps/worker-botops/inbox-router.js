@@ -119,6 +119,13 @@ function extractedItemsForEvent(event) {
     publish: false,
     createdAt: nowIso()
   };
+  // 检测是否包含 /deeprepo 命令，决定 github_repo 的 routing
+  const hasDeepRepoCommand = (event.extracted.commands || []).some((cmd) => {
+    const parsed = routeCommand({ raw: cmd, text: cmd });
+    return parsed.command === 'deeprepo';
+  });
+  const repoRouting = hasDeepRepoCommand ? 'engineering_decomposition_deep' : 'engineering_decomposition';
+
   for (const url of event.extracted.githubRepos || []) {
     items.push({
       id: `item_${crypto.randomUUID()}`,
@@ -126,7 +133,7 @@ function extractedItemsForEvent(event) {
       type: 'github_repo',
       url,
       priority: 'P1',
-      routing: 'engineering_decomposition'
+      routing: repoRouting
     });
   }
   for (const url of (event.extracted.links || []).filter((link) => !(event.extracted.githubRepos || []).includes(link))) {

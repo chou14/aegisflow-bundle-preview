@@ -3,8 +3,8 @@ const { parseSlashCommand, normalizeGithubRepoUrl, extractUrls } = require('./me
 const COMMAND_ROUTES = {
   save: 'knowledge_save',
   digest: 'digest_request',
-  repo: 'repo_decomposition',
-  deeprepo: 'repo_decomposition_deep',
+  repo: 'engineering_decomposition',
+  deeprepo: 'engineering_decomposition_deep',
   trend: 'trend_collect',
   ask: 'ask_queue',
   consensus: 'consensus_queue',
@@ -46,7 +46,7 @@ function routeCommand(input = {}) {
 function commandResponseHint(route) {
   if (route.command === 'repo') {
     return route.repoUrl
-      ? `已进入 repo_decomposition 队列：${route.repoUrl}`
+      ? `已进入工程拆解队列：${route.repoUrl}`
       : '请使用 /repo <github_url>';
   }
   if (route.command === 'deeprepo') {
