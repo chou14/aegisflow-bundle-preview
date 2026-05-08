@@ -1,5 +1,5 @@
 personal_os:
-  base_url: "http://127.0.0.1:4338"
+  base_url: "http://127.0.0.1:4339"
   inbox_endpoint: "/api/bot/inbox"
   command_endpoint: "/api/bot/command"
   chat_endpoint: "/api/bot/chat"

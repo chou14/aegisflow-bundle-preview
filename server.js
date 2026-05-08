@@ -3589,17 +3589,75 @@ app.get('/api/bot/outbox', (req, res) => {
       .split(/\r?\n/)
       .filter(Boolean);
 
-    const messages = lines
+    const allMessages = lines
       .map((line) => {
         try { return JSON.parse(line); } catch (_) { return null; }
       })
-      .filter(Boolean)
+      .filter(Boolean);
+
+    const messages = allMessages
       .filter((msg) => !msg.delivered && (!since || msg.createdAt > since))
       .slice(0, 10);
+
+    // 从 outbox 拉取后立即标记为 delivered，防止重复推送
+    if (messages.length > 0) {
+      const deliveredAt = new Date().toISOString();
+      const deliveredIds = new Set(messages.map((m) => m.id));
+      for (const msg of allMessages) {
+        if (deliveredIds.has(msg.id) && !msg.delivered) {
+          msg.delivered = true;
+          msg.deliveredAt = deliveredAt;
+        }
+      }
+      // 原地修改后 messages 中的对象引用也同步更新
+      const updatedContent = allMessages.map((m) => JSON.stringify(m)).join('\n') + '\n';
+      fs.writeFileSync(outboxPath, updatedContent, 'utf8');
+    }
 
     res.json({ ok: true, messages });
   } catch (error) {
     writePersonalOsDiagnostic('botops.outbox', 'error', requestDiagnostics(req), error);
+    res.status(500).json({ ok: false, error: String(error.message || error) });
+  }
+});
+
+/* 批量确认 outbox 消息已递送 */
+app.post('/api/bot/outbox/delivered', (req, res) => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const outboxDir = path.join(ROOT, 'runtime', 'botops', 'outbox');
+    const dateKey = req.body?.date || new Date().toISOString().slice(0, 10);
+    const messageIds = req.body?.messageIds || [];
+    const outboxPath = path.join(outboxDir, `${dateKey}.jsonl`);
+
+    if (!fs.existsSync(outboxPath) || messageIds.length === 0) {
+      return res.json({ ok: true, marked: 0 });
+    }
+
+    const idSet = new Set(messageIds);
+    const lines = fs.readFileSync(outboxPath, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean);
+    const updated = lines.map((line) => {
+      try {
+        const msg = JSON.parse(line);
+        if (idSet.has(msg.id) && !msg.delivered) {
+          return { ...msg, delivered: true, deliveredAt: new Date().toISOString() };
+        }
+        return msg;
+      } catch (_) { return line; }
+    });
+    const updatedContent = updated.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('\n') + '\n';
+    fs.writeFileSync(outboxPath, updatedContent, 'utf8');
+    const marked = updated.filter((m, i) => {
+      try { return JSON.parse(lines[i]).delivered !== true && JSON.parse(typeof m === 'string' ? m : JSON.stringify(m)).delivered === true; }
+      catch (_) { return false; }
+    }).length;
+
+    res.json({ ok: true, marked });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.outbox.delivered', 'error', requestDiagnostics(req), error);
     res.status(500).json({ ok: false, error: String(error.message || error) });
   }
 });
