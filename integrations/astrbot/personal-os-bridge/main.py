@@ -129,6 +129,7 @@ class PersonalOSBridge(Star):
         super().__init__(context)
         self.config = getattr(context, "config", {}) if context else {}
         self._last_outbox_poll: str = ""  # ISO 时间戳，用于 since 参数
+        self._outbox_task = None
 
     def _personal_os(self) -> Dict[str, Any]:
         raw = dict(self.config if self.config else {})
@@ -264,24 +265,23 @@ class PersonalOSBridge(Star):
 
     @filter.on_astrbot_loaded()
     async def _setup_outbox_poller(self):
-        """AstrBot 启动后注册 outbox 轮询 cron job。"""
-        if not hasattr(self.context, 'cron_manager') or not self.context.cron_manager:
-            return
+        """AstrBot 启动后注册 outbox 轮询任务。"""
         cfg = self._personal_os()
         if cfg.get("dry_run", True):
             self._trace("outbox.poller.disabled", reason="dry_run")
             return
-        try:
-            await self.context.cron_manager.add_basic_job(
-                name="personal-os-outbox-poll",
-                cron_expression="*/10 * * * * *",
-                handler=self._poll_outbox,
-                description="轮询 Personal OS outbox 并推送到微信",
-                enabled=True,
-            )
-            self._trace("outbox.poller.registered", intervalSec=10, baseUrl=cfg["base_url"], httpTimeout=cfg["http_timeout"])
-        except Exception as exc:
-            self._trace("outbox.poller.error", error=type(exc).__name__, message=str(exc)[:200])
+        if self._outbox_task and not self._outbox_task.done():
+            return
+        self._outbox_task = asyncio.create_task(self._outbox_loop())
+        self._trace("outbox.poller.registered", intervalSec=10, baseUrl=cfg["base_url"], httpTimeout=cfg["http_timeout"])
+
+    async def _outbox_loop(self):
+        while True:
+            try:
+                await self._poll_outbox()
+            except Exception as exc:
+                self._trace("outbox.loop.error", error=type(exc).__name__, message=str(exc)[:200])
+            await asyncio.sleep(10)
 
     async def _poll_outbox(self):
         """轮询 Personal OS outbox，将未递送消息推送到微信/飞书。"""
