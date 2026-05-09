@@ -246,6 +246,7 @@ class PersonalOSBridge(Star):
             return
         cfg = self._personal_os()
         if cfg.get("dry_run", True):
+            self._trace("outbox.poller.disabled", reason="dry_run")
             return
         try:
             await self.context.cron_manager.add_basic_job(
@@ -255,8 +256,9 @@ class PersonalOSBridge(Star):
                 description="轮询 Personal OS outbox 并推送到微信",
                 enabled=True,
             )
-        except Exception:
-            pass  # cron 注册失败不阻塞启动
+            self._trace("outbox.poller.registered", intervalSec=10, baseUrl=cfg["base_url"], httpTimeout=cfg["http_timeout"])
+        except Exception as exc:
+            self._trace("outbox.poller.error", error=type(exc).__name__, message=str(exc)[:200])
 
     async def _poll_outbox(self):
         """轮询 Personal OS outbox，将未递送消息推送到微信/飞书。"""
@@ -278,6 +280,16 @@ class PersonalOSBridge(Star):
 
         messages = result["messages"]
         latest_ts = self._last_outbox_poll
+        platform_insts = self.context.platform_manager.get_insts()
+        if not platform_insts:
+            self._trace("outbox.no_platform_instances", messageCount=len(messages))
+            return
+        available_platforms = []
+        for plat in platform_insts:
+            try:
+                available_platforms.append(str(plat.meta().name or "").lower())
+            except Exception:
+                continue
 
         delivered_ids = []
         for msg in messages:
@@ -292,7 +304,7 @@ class PersonalOSBridge(Star):
                     latest_ts = msg["createdAt"]
 
             # 查找匹配的平台实例
-            platform_insts = self.context.platform_manager.get_insts()
+            matched_platform = False
             for plat in platform_insts:
                 try:
                     plat_name = str(plat.meta().name or "").lower()
@@ -300,9 +312,11 @@ class PersonalOSBridge(Star):
                     continue
                 # 匹配 wechat / weixin_oc
                 if msg_platform in ("wechat", "weixin") and "weixin" in plat_name:
-                    pass
+                    matched_platform = True
                 elif msg_platform not in plat_name and plat_name not in msg_platform:
                     continue
+                else:
+                    matched_platform = True
                 try:
                     from astrbot.api.event import MessageChain
                     from astrbot.api.message_components import Image, Plain
@@ -342,6 +356,14 @@ class PersonalOSBridge(Star):
                     )
                     continue
                 break
+            if not matched_platform:
+                self._trace(
+                    "outbox.no_matching_platform",
+                    messageId=msg.get("id", ""),
+                    platform=msg_platform,
+                    channelId=channel_id,
+                    availablePlatforms=available_platforms,
+                )
 
         if latest_ts:
             self._last_outbox_poll = latest_ts
