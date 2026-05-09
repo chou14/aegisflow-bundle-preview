@@ -6,6 +6,7 @@
 - `/api/bot/chat`, `/api/bot/command`, and `/api/bot/inbox` return accepted quickly when work is asynchronous.
 - Progress, model fallback, final success, and failure messages are written to BotOps outbox.
 - Outbox messages are confirmed delivered only after the AstrBot plugin sends them successfully.
+- AstrBot outbox polling runs every 10 seconds so progress/final pushes are not delayed by a minute-scale poll.
 - DeepSeek thinking mode remains enabled when configured; failed DeepSeek calls fall through to the model fallback chain.
 
 ## Changed Paths

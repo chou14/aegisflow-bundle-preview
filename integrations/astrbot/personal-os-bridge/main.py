@@ -250,7 +250,7 @@ class PersonalOSBridge(Star):
         try:
             await self.context.cron_manager.add_basic_job(
                 name="personal-os-outbox-poll",
-                cron_expression="*/60 * * * * *",
+                cron_expression="*/10 * * * * *",
                 handler=self._poll_outbox,
                 description="轮询 Personal OS outbox 并推送到微信",
                 enabled=True,
