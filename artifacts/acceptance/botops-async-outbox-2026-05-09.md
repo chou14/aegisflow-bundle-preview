@@ -8,6 +8,7 @@
 - Outbox messages are confirmed delivered only after the AstrBot plugin sends them successfully.
 - AstrBot outbox polling runs every 10 seconds so progress/final pushes are not delayed by a minute-scale poll.
 - Bridge diagnostics log poller registration and missing/mismatched chat platform instances so stuck pushes are searchable from logs.
+- Bridge config resolution falls back to the plugin `config.yaml` so container runs do not silently revert to `127.0.0.1:4338` and fail with connection refused.
 - DeepSeek thinking mode remains enabled when configured; failed DeepSeek calls fall through to the model fallback chain.
 
 ## Changed Paths

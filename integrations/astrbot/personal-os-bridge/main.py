@@ -10,6 +10,7 @@ import uuid
 from typing import Any, Dict, List
 
 try:
+    from astrbot.api import logger as astrbot_logger
     from astrbot.api.event import MessageChain
     from astrbot.api.event import filter
     from astrbot.api.event.filter import EventMessageType
@@ -18,6 +19,8 @@ try:
     from astrbot.api.star import Context, Star, register
     from astrbot.core.platform.astr_message_event import MessageSesion
 except Exception:  # Allows static checks outside AstrBot.
+    astrbot_logger = None
+
     class EventMessageType:
         GROUP_MESSAGE = 1
         PRIVATE_MESSAGE = 2
@@ -128,7 +131,23 @@ class PersonalOSBridge(Star):
         self._last_outbox_poll: str = ""  # ISO 时间戳，用于 since 参数
 
     def _personal_os(self) -> Dict[str, Any]:
-        personal_os = dict(self.config.get("personal_os", {}))
+        raw = dict(self.config if self.config else {})
+        # AstrBot 不同版本传入 plugin config 的结构可能不同：
+        # 有的版本带 personal_os 顶层 key，有的版本直接扁平传入。
+        personal_os = raw if "base_url" in raw else raw.get("personal_os", {})
+        # 兜底：如果 context.config 为空，直接从 YAML 文件读取
+        if not personal_os:
+            try:
+                import yaml
+                cfg_path = os.path.join(os.path.dirname(__file__), "config.yaml")
+                if os.path.isfile(cfg_path):
+                    with open(cfg_path, "r", encoding="utf-8") as f:
+                        file_cfg = yaml.safe_load(f) or {}
+                    personal_os = file_cfg if "base_url" in file_cfg else file_cfg.get("personal_os", {})
+            except Exception:
+                pass
+        if not isinstance(personal_os, dict):
+            personal_os = {}
         return {
             "base_url": personal_os.get("base_url", "http://127.0.0.1:4338").rstrip("/"),
             "inbox_endpoint": personal_os.get("inbox_endpoint", "/api/bot/inbox"),
@@ -147,7 +166,11 @@ class PersonalOSBridge(Star):
             if key not in ("api_token", "text", "raw")
         }
         try:
-            LOG.info("[personal-os-bridge] %s %s", event, json.dumps(safe, ensure_ascii=False)[:1200])
+            message = f"[personal-os-bridge] {event} {json.dumps(safe, ensure_ascii=False)[:1200]}"
+            if astrbot_logger:
+                astrbot_logger.info(message)
+            else:
+                LOG.info(message)
         except Exception:
             pass
 
