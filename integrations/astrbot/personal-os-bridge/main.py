@@ -1,10 +1,12 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Dict, List
 
 try:
@@ -72,6 +74,7 @@ except Exception:  # Allows static checks outside AstrBot.
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 GITHUB_RE = re.compile(r"^https?://github\.com/[^/\s#?]+/[^/\s#?.]+", re.I)
 COMMAND_RE = re.compile(r"^/([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+([\s\S]*))?$")
+LOG = logging.getLogger("personal-os-bridge")
 
 
 def _env(value: str) -> str:
@@ -132,9 +135,21 @@ class PersonalOSBridge(Star):
             "command_endpoint": personal_os.get("command_endpoint", "/api/bot/command"),
             "chat_endpoint": personal_os.get("chat_endpoint", "/api/bot/chat"),
             "outbox_endpoint": personal_os.get("outbox_endpoint", "/api/bot/outbox"),
+            "delivered_endpoint": personal_os.get("delivered_endpoint", "/api/bot/outbox/delivered"),
             "api_token": _env(personal_os.get("api_token", "")),
             "dry_run": personal_os.get("dry_run", False),
+            "http_timeout": float(personal_os.get("http_timeout", 8)),
         }
+
+    def _trace(self, event: str, **details):
+        safe = {
+            key: value for key, value in details.items()
+            if key not in ("api_token", "text", "raw")
+        }
+        try:
+            LOG.info("[personal-os-bridge] %s %s", event, json.dumps(safe, ensure_ascii=False)[:1200])
+        except Exception:
+            pass
 
     def _get(self, endpoint: str, params: Dict[str, str] = None) -> Dict[str, Any]:
         """GET 请求到 Personal OS。"""
@@ -151,7 +166,7 @@ class PersonalOSBridge(Star):
                 "Authorization": f"Bearer {cfg['api_token']}" if cfg["api_token"] else "",
             },
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=cfg["http_timeout"]) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _post(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -166,8 +181,14 @@ class PersonalOSBridge(Star):
                 "Authorization": f"Bearer {cfg['api_token']}" if cfg["api_token"] else "",
             },
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=cfg["http_timeout"]) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    async def _aget(self, endpoint: str, params: Dict[str, str] = None) -> Dict[str, Any]:
+        return await asyncio.to_thread(self._get, endpoint, params)
+
+    async def _apost(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return await asyncio.to_thread(self._post, endpoint, payload)
 
     def _payload(self, event: Any) -> Dict[str, Any]:
         text = _event_text(event)
@@ -247,10 +268,9 @@ class PersonalOSBridge(Star):
 
         try:
             params = {}
-            if self._last_outbox_poll:
-                params["since"] = self._last_outbox_poll
-            result = self._get(cfg["outbox_endpoint"], params)
-        except Exception:
+            result = await self._aget(cfg["outbox_endpoint"], params)
+        except Exception as exc:
+            self._trace("outbox.pull.error", error=type(exc).__name__, message=str(exc)[:200])
             return
 
         if not result.get("ok") or not result.get("messages"):
@@ -259,6 +279,7 @@ class PersonalOSBridge(Star):
         messages = result["messages"]
         latest_ts = self._last_outbox_poll
 
+        delivered_ids = []
         for msg in messages:
             msg_platform = str(msg.get("platform", "")).lower()
             channel_id = str(msg.get("channelId", "") or msg.get("channel_id", ""))
@@ -300,12 +321,35 @@ class PersonalOSBridge(Star):
                     if components:
                         chain.chain = components
                         await plat.send_by_session(session, chain)
-                except Exception:
+                        if msg.get("id"):
+                            delivered_ids.append(str(msg["id"]))
+                        self._trace(
+                            "outbox.delivered",
+                            messageId=msg.get("id", ""),
+                            platform=msg_platform,
+                            channelId=channel_id,
+                            textChars=len(text),
+                            hasImage=bool(image_url),
+                        )
+                except Exception as exc:
+                    self._trace(
+                        "outbox.send.error",
+                        messageId=msg.get("id", ""),
+                        platform=msg_platform,
+                        channelId=channel_id,
+                        error=type(exc).__name__,
+                        message=str(exc)[:200],
+                    )
                     continue
                 break
 
         if latest_ts:
             self._last_outbox_poll = latest_ts
+        if delivered_ids:
+            try:
+                await self._apost(cfg["delivered_endpoint"], {"messageIds": delivered_ids})
+            except Exception as exc:
+                self._trace("outbox.ack.error", count=len(delivered_ids), error=type(exc).__name__, message=str(exc)[:200])
 
     @filter.event_message_type(EventMessageType.ALL)
     async def on_message(self, event: Any):
@@ -313,9 +357,13 @@ class PersonalOSBridge(Star):
             return
         payload = self._payload(event)
         cfg = self._personal_os()
+        trace_id = str(uuid.uuid4())
+        started = time.monotonic()
+        route = "inbox"
 
         # 有命令 → 走 command 端点
         if payload["extracted"]["commands"]:
+            route = "command"
             command = payload["extracted"]["commands"][0]
             payload = {
                 "raw": command,
@@ -324,20 +372,36 @@ class PersonalOSBridge(Star):
                 "channelId": payload["channelId"],
                 "sender": payload["sender"],
                 "dryRun": cfg["dry_run"],
+                "clientTraceId": trace_id,
             }
-            result = self._post(cfg["command_endpoint"], payload)
+            result = await self._apost(cfg["command_endpoint"], payload)
         # 微信/飞书 @bot 且无命令无链接 → 走 chat 端点实时回复
         elif payload["platform"] == "wechat" and not payload["extracted"]["links"]:
+            route = "chat"
             chat_payload = {
                 "text": payload["raw"]["text"],
                 "platform": payload["platform"],
                 "sender": payload["sender"],
                 "channelId": payload["channelId"],
+                "clientTraceId": trace_id,
             }
-            result = self._post(cfg["chat_endpoint"], chat_payload)
+            result = await self._apost(cfg["chat_endpoint"], chat_payload)
         # 其余 → inbox 归档
         else:
-            result = self._post(cfg["inbox_endpoint"], payload)
+            payload["clientTraceId"] = trace_id
+            result = await self._apost(cfg["inbox_endpoint"], payload)
+
+        self._trace(
+            "message.accepted",
+            traceId=trace_id,
+            route=route,
+            platform=payload.get("platform"),
+            channelId=payload.get("channelId"),
+            messageId=payload.get("messageId", ""),
+            elapsedMs=int((time.monotonic() - started) * 1000),
+            status=result.get("status") or result.get("mode") or "",
+            ok=result.get("ok"),
+        )
 
         if hasattr(event, "plain_result"):
             return event.plain_result(self._reply_text(result, payload))

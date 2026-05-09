@@ -4,8 +4,10 @@ personal_os:
   command_endpoint: "/api/bot/command"
   chat_endpoint: "/api/bot/chat"
   outbox_endpoint: "/api/bot/outbox"
+  delivered_endpoint: "/api/bot/outbox/delivered"
   api_token: "${AEGISFLOW_BOT_TOKEN}"
   dry_run: false
+  http_timeout: 8
 
 platforms:
   feishu:

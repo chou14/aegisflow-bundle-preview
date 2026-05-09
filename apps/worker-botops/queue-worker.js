@@ -117,6 +117,9 @@ function runEngineeringDecomposition(item, timeoutMs) {
     if (item.channelId) {
       args.push('--channel-id', item.channelId);
     }
+    if (item.platform) {
+      args.push('--platform', item.platform);
+    }
 
     const child = spawn(process.execPath, args, {
       cwd: ROOT,
@@ -392,6 +395,8 @@ async function _consumeQueueInner(options = {}) {
       type: item.type,
       routing: item.routing,
       url: item.url,
+      platform: item.platform || 'manual',
+      channelId: item.channelId || '',
       command: item.command,
       ...processResult
     };
@@ -443,6 +448,8 @@ async function _consumeQueueInner(options = {}) {
       id: r.id,
       routing: r.routing,
       url: r.url || null,
+      platform: r.platform || null,
+      channelId: r.channelId || null,
       status: r.status,
       error: r.error || null,
       cardPath: r.decomposition && r.decomposition.cardPath ? r.decomposition.cardPath : null,
@@ -483,9 +490,15 @@ function parseArgs(argv) {
 
 if (require.main === module) {
   const opts = parseArgs(process.argv.slice(2));
-  const summary = consumeQueue(opts);
-  console.log(JSON.stringify(summary, null, 2));
-  if (!summary.ok) process.exit(1);
+  consumeQueue(opts)
+    .then((summary) => {
+      console.log(JSON.stringify(summary, null, 2));
+      if (!summary.ok) process.exit(1);
+    })
+    .catch((error) => {
+      console.error(String(error.message || error));
+      process.exit(1);
+    });
 }
 
 module.exports = {

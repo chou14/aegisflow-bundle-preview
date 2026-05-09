@@ -135,10 +135,10 @@ fi
 echo "[11] AstrBot 插件同步验证"
 PLUGIN_FILE="/Users/easonchan/Desktop/AstrBot-master/data/plugins/personal-os-bridge/main.py"
 if [ -f "$PLUGIN_FILE" ]; then
-  if grep -q "_poll_outbox" "$PLUGIN_FILE"; then
-    pass "AstrBot 插件已包含 outbox poller"
+  if grep -q "_poll_outbox" "$PLUGIN_FILE" && grep -q "delivered_endpoint" "$PLUGIN_FILE"; then
+    pass "AstrBot 插件已包含 outbox poller + delivered 确认"
   else
-    fail "AstrBot 插件缺少 outbox poller"
+    fail "AstrBot 插件缺少 outbox poller 或 delivered 确认"
   fi
 else
   fail "AstrBot 插件文件不存在"

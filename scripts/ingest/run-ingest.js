@@ -146,12 +146,12 @@ function ingestLog(event, details = {}, error = null) {
  * @param {string} channelId - 目标会话 ID（来自 queue 项的 channelId）
  * @param {string} text - 消息文本（限 2000 字符）
  */
-function notifyProgress(channelId, text) {
+function notifyProgress(channelId, text, platform = 'wechat') {
   if (!channelId || !text) return;
   try {
     const entry = {
       id: crypto.randomUUID(),
-      platform: 'wechat',
+      platform: String(platform || 'wechat'),
       channelId: String(channelId),
       text: String(text).slice(0, 2000),
       createdAt: nowIso(),
@@ -370,7 +370,7 @@ function generateGithubDag(evidence) {
  *
  * @returns {{ decomposition: object, rawResponse: string, mode: string, completedByModel: string }}
  */
-async function callLLMDecomposition(evidence, providerChain, decompositionPrompt, channelId = '') {
+async function callLLMDecomposition(evidence, providerChain, decompositionPrompt, channelId = '', platform = 'wechat') {
   const promptContext = buildRepoMap
     ? buildRepoMap.buildPromptContext(evidence)
     : JSON.stringify(evidence, null, 2).slice(0, 8000);
@@ -405,7 +405,7 @@ async function callLLMDecomposition(evidence, providerChain, decompositionPrompt
       totalChain: chain.length,
       timeoutMs
     });
-    notifyProgress(channelId, `🤖 调用 ${modelName}${attemptLabel} 拆解 ${repoName}…`);
+    notifyProgress(channelId, `🤖 调用 ${modelName}${attemptLabel} 拆解 ${repoName}…`, platform);
 
     try {
       const { content: rawResponse, reasoningContent } = await providerResolver.callLLM(
@@ -443,7 +443,7 @@ async function callLLMDecomposition(evidence, providerChain, decompositionPrompt
         model: modelName,
         attempt: i + 1
       });
-      notifyProgress(channelId, `✅ ${modelName} 拆解 ${repoName} 成功`);
+      notifyProgress(channelId, `✅ ${modelName} 拆解 ${repoName} 成功`, platform);
 
       return {
         decomposition: parsed,
@@ -465,7 +465,7 @@ async function callLLMDecomposition(evidence, providerChain, decompositionPrompt
       // 还有下一个模型 → 通知切换
       if (i + 1 < chain.length) {
         const nextModel = chain[i + 1].provider?.model || 'next';
-        notifyProgress(channelId, `⚠️ ${modelName} 失败（${errMsg.slice(0, 80)}），切换 ${nextModel}…`);
+        notifyProgress(channelId, `⚠️ ${modelName} 失败（${errMsg.slice(0, 80)}），切换 ${nextModel}…`, platform);
         // 短暂间隔避免触发 rate limit
         await new Promise((r) => setTimeout(r, 2000));
       }
@@ -835,7 +835,8 @@ async function runIngest(options = {}) {
     date = todayKey(),
     dryRun = false,
     profile = 'repo-analyzer',
-    channelId = ''
+    channelId = '',
+    platform = 'wechat'
   } = options;
 
   const runId = ingestLog('run-started', {
@@ -1022,7 +1023,7 @@ async function runIngest(options = {}) {
 
     // 采集证据
     ingestLog('evidence-fetch-started', { runId, repo: parsed.fullName });
-    notifyProgress(channelId, `📡 正在采集 ${parsed.fullName} 仓库元数据…`);
+    notifyProgress(channelId, `📡 正在采集 ${parsed.fullName} 仓库元数据…`, platform);
     let evidence;
     try {
       evidence = await fetchRepoEvidence.fetchRepoEvidence(url);
@@ -1033,10 +1034,10 @@ async function runIngest(options = {}) {
         keyDirs: evidence.key_dirs || [],
         errors: evidence.errors || []
       });
-      notifyProgress(channelId, `📡 ${parsed.fullName} 证据采集完成：${(evidence.root_tree || []).length} 项`);
+      notifyProgress(channelId, `📡 ${parsed.fullName} 证据采集完成：${(evidence.root_tree || []).length} 项`, platform);
     } catch (err) {
       ingestLog('evidence-fetch-failed', { runId, repo: parsed.fullName }, err);
-      notifyProgress(channelId, `❌ ${parsed.fullName} 证据采集失败`);
+      notifyProgress(channelId, `❌ ${parsed.fullName} 证据采集失败`, platform);
       return {
         ok: false,
         date,
@@ -1053,11 +1054,11 @@ async function runIngest(options = {}) {
     let decomposition;
     let completedByModel = '';
     ingestLog('decomposition-started', { runId, repo: parsed.fullName, analysisMode: resultMeta.analysisMode });
-    notifyProgress(channelId, `🔍 开始工程拆解：${parsed.fullName}（${fallbackChain.length} 模型降级链）`);
+    notifyProgress(channelId, `🔍 开始工程拆解：${parsed.fullName}（${fallbackChain.length} 模型降级链）`, platform);
 
     if (resultMeta.analysisMode === 'llm' && fallbackChain.length > 0) {
       try {
-        const result = await callLLMDecomposition(evidence, fallbackChain, decompositionPrompt, channelId);
+        const result = await callLLMDecomposition(evidence, fallbackChain, decompositionPrompt, channelId, platform);
         decomposition = result.decomposition;
         completedByModel = result.completedByModel || fallbackChain[0].provider?.model || '';
         resultMeta.completedByModel = completedByModel;
@@ -1071,10 +1072,10 @@ async function runIngest(options = {}) {
           thoughts: thoughtLen,
           completedByModel
         });
-        notifyProgress(channelId, `🧠 拆解完成：${parsed.fullName} — ${compLen} 组件, ${thoughtLen} 思想, ${uncertLen} 不确定点 | 完成模型：${completedByModel}`);
+        notifyProgress(channelId, `🧠 拆解完成：${parsed.fullName} — ${compLen} 组件, ${thoughtLen} 思想, ${uncertLen} 不确定点 | 完成模型：${completedByModel}`, platform);
       } catch (err) {
         ingestLog('llm-decomposition-failed-no-fallback', { runId, repo: parsed.fullName }, err);
-        notifyProgress(channelId, `❌ 拆解失败：${parsed.fullName} — 全部 ${fallbackChain.length} 个模型均失败`);
+        notifyProgress(channelId, `❌ 拆解失败：${parsed.fullName} — 全部 ${fallbackChain.length} 个模型均失败`, platform);
         if (!ALLOW_DEV_FALLBACK || STRICT_NO_FALLBACK) {
           throw new Error(`LLM 拆解失败，全部 ${fallbackChain.length} 模型均失败：${String(err.message || err).slice(0, 500)}`);
         }
@@ -1159,7 +1160,7 @@ async function runIngest(options = {}) {
       evidenceErrors: (evidence.errors || []).length
     });
     const completedByMsg = completedByModel ? ` | 完成模型：${completedByModel}` : '';
-    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想${completedByMsg} → knowledge/daily-reading/repo-cards/`);
+    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想${completedByMsg} → knowledge/daily-reading/repo-cards/`, platform);
     return {
       ok: true,
       date,
@@ -1351,7 +1352,8 @@ function showHelp() {
     '  --date <YYYY-MM-DD>      日期（默认当天）',
     '  --dry-run                不调用外部 API，仅验证参数',
     '  --profile <name>         工程拆解使用的 model profile（默认 repo-analyzer）',
-    '  --channel-id <id>        微信会话 ID，用于推送过程通知到 outbox',
+    '  --channel-id <id>        会话 ID，用于推送过程通知到 outbox',
+    '  --platform <name>        目标平台：wechat/feishu（默认 wechat）',
     '  --help                   显示此帮助信息',
     '',
     'Examples:',
@@ -1379,6 +1381,7 @@ function parseArgs(argv) {
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--profile') options.profile = argv[++i];
     else if (arg === '--channel-id') options.channelId = argv[++i];
+    else if (arg === '--platform') options.platform = argv[++i];
   }
   return options;
 }

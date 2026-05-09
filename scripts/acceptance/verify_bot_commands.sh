@@ -42,7 +42,12 @@ check() {
 
 check "repo command routes to decomposition queue" bash -lc "
   curl -sf -X POST '$BASE/api/bot/command' -H 'Content-Type: application/json' -d '{\"raw\":\"/repo https://github.com/volcengine/OpenViking\",\"dryRun\":true,\"platform\":\"feishu\"}' |
-  grep -q 'repo_decomposition'
+  grep -q 'engineering_decomposition'
+"
+
+check "bot chat returns accepted for async outbox reply" bash -lc "
+  curl -sf -X POST '$BASE/api/bot/chat' -H 'Content-Type: application/json' -d '{\"text\":\"hello\",\"platform\":\"wechat\",\"profile\":\"deepseek-v4-pro\"}' |
+  grep -q '\"mode\":\"accepted\"'
 "
 
 check "status command returns BotOps status" bash -lc "

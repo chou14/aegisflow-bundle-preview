@@ -215,6 +215,174 @@ function requestDiagnostics(req, extra = {}) {
   };
 }
 
+function botopsTraceId(prefix = 'botops') {
+  return `${prefix}_${crypto.randomUUID()}`;
+}
+
+function pushBotOutbox(platform, channelId, text, extra = {}) {
+  if (!channelId || !text) return null;
+  return botopsWorker.pushToOutbox({
+    platform: platform || 'wechat',
+    channelId,
+    text,
+    ...extra
+  });
+}
+
+function pushBotWorkerArtifacts(workerResult, channelId, platform = 'wechat') {
+  if (!workerResult || !channelId) return;
+  botopsWorker.pushWorkerResults(workerResult, channelId, platform);
+  for (const item of (workerResult.items || [])) {
+    const targetChannel = item.channelId || channelId;
+    const targetPlatform = item.platform || platform;
+    botopsWorker.pushDecompositionSummary(item, targetChannel, targetPlatform);
+    botopsWorker.pushDiagramCard(item, targetChannel, targetPlatform);
+  }
+}
+
+async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label }) {
+  const startedAt = Date.now();
+  try {
+    writePersonalOsDiagnostic('botops.async', 'worker-started', {
+      traceId, dateKey, channelId, platform, label
+    });
+    pushBotOutbox(platform, channelId, `🧭 ${label} 已接力到后台 worker，开始处理。trace=${traceId}`);
+
+    const workerResult = await botopsWorker.consumeQueue({
+      date: dateKey,
+      dryRun: false,
+      maxItems: 1
+    });
+
+    if (workerResult && workerResult.processed > 0) {
+      pushBotWorkerArtifacts(workerResult, channelId, platform);
+    } else {
+      pushBotOutbox(platform, channelId, `⏳ ${label} 暂未拿到执行权：${workerResult?.reason || 'queue not ready'}。我会继续由定时 worker 接力处理。trace=${traceId}`);
+    }
+
+    writePersonalOsDiagnostic('botops.async', 'worker-completed', {
+      traceId,
+      durationMs: Date.now() - startedAt,
+      processed: workerResult?.processed || 0,
+      completed: workerResult?.completed || 0,
+      failed: workerResult?.failed || 0
+    });
+  } catch (error) {
+    pushBotOutbox(platform, channelId, `❌ ${label} 后台处理失败：${String(error.message || error).slice(0, 300)} trace=${traceId}`);
+    writePersonalOsDiagnostic('botops.async', 'worker-error', {
+      traceId,
+      durationMs: Date.now() - startedAt
+    }, error);
+  }
+}
+
+function resolveChatProviderChain(profile) {
+  const config = providerResolver.loadProviderConfig();
+  const chain = [];
+  const seen = new Set();
+  const requested = providerResolver.resolveProfile(config, profile);
+  if (requested?.hasKey) {
+    chain.push({
+      provider: requested,
+      profileUsed: requested.profileKey || profile,
+      timeoutMs: requested.enableThinking ? 180000 : 90000
+    });
+    seen.add(`${requested.baseUrl}::${requested.model}`);
+  }
+  for (const entry of providerResolver.resolveFallbackChain()) {
+    const key = `${entry.provider?.baseUrl || ''}::${entry.provider?.model || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    chain.push(entry);
+  }
+  return chain;
+}
+
+async function runBotChatAndPush({ traceId, text, platform, channelId, senderName, profile }) {
+  const startedAt = Date.now();
+  const systemPrompt = [
+    '你是 AegisFlow Personal OS 的知识助手。',
+    '你通过微信或飞书接收用户消息，用简洁清晰的中文回复。',
+    '回答要直接、有用，不需要客套话。',
+    '如果用户的问题涉及工程、代码、架构，从工程角度回答。',
+    '如果问题需要外部信息但你不知道，直接说明不确定。',
+    `当前对话平台：${platform}，用户：${senderName}。`
+  ].join('\n');
+
+  const chain = resolveChatProviderChain(profile);
+  writePersonalOsDiagnostic('botops.chat', 'async-started', {
+    traceId,
+    profile,
+    channelId,
+    platform,
+    chain: chain.map((entry) => ({
+      profile: entry.profileUsed,
+      model: entry.provider?.model || '',
+      thinking: !!entry.provider?.enableThinking
+    }))
+  });
+  pushBotOutbox(platform, channelId, `🧠 收到，我先判断问题结构，再调用模型。trace=${traceId}`);
+
+  if (chain.length === 0) {
+    pushBotOutbox(platform, channelId, `❌ 聊天模型未配置可用 API key。trace=${traceId}`);
+    writePersonalOsDiagnostic('botops.chat', 'no-provider', { traceId, profile });
+    return;
+  }
+
+  const failures = [];
+  for (let i = 0; i < chain.length; i += 1) {
+    const entry = chain[i];
+    const provider = entry.provider;
+    const model = provider?.model || 'unknown';
+    const profileUsed = entry.profileUsed || provider?.profileKey || 'unknown';
+    try {
+      pushBotOutbox(platform, channelId, `🤖 正在尝试 ${model}${provider?.enableThinking ? '（thinking）' : ''} (${i + 1}/${chain.length})。`);
+      const result = await providerResolver.callLLM(provider, systemPrompt, text, {
+        maxRetries: 0,
+        requestTimeoutMs: entry.timeoutMs || 90000,
+        temperature: 0.7,
+        emit: (event, data) => {
+          writePersonalOsDiagnostic('botops.chat.llm', event, {
+            traceId,
+            profile: profileUsed,
+            model,
+            ...data
+          });
+        }
+      });
+      pushBotOutbox(platform, channelId, `${String(result.content || '').slice(0, 2000)}\n\n— ${model} · trace=${traceId}`);
+      writePersonalOsDiagnostic('botops.chat', 'async-completed', {
+        traceId,
+        profile: profileUsed,
+        model,
+        durationMs: Date.now() - startedAt,
+        reasoningChars: result.reasoningContent ? String(result.reasoningContent).length : 0
+      });
+      return;
+    } catch (error) {
+      const errorText = String(error.message || error).slice(0, 300);
+      failures.push({ profile: profileUsed, model, error: errorText });
+      writePersonalOsDiagnostic('botops.chat', 'model-failed', {
+        traceId,
+        profile: profileUsed,
+        model,
+        error: errorText
+      });
+      if (i + 1 < chain.length) {
+        const nextModel = chain[i + 1].provider?.model || 'next';
+        pushBotOutbox(platform, channelId, `⚠️ ${model} 失败，切换 ${nextModel}。trace=${traceId}`);
+      }
+    }
+  }
+
+  pushBotOutbox(platform, channelId, `❌ 全部聊天模型都失败了：${failures.map((f) => `${f.model}: ${f.error}`).join(' | ').slice(0, 1200)} trace=${traceId}`);
+  writePersonalOsDiagnostic('botops.chat', 'async-failed', {
+    traceId,
+    durationMs: Date.now() - startedAt,
+    failures
+  });
+}
+
 function summarizeChildProcess(result) {
   return {
     status: result.status,
@@ -3257,12 +3425,22 @@ app.post('/api/bot/inbox', (req, res) => {
     // 即时触发消费：如果有队列项被写入，fire-and-forget 调用 consumeQueue
     // 互斥锁保证不会与 scheduler 冲突；如果 scheduler 正在消费则跳过
     if (result.extractedItems && result.extractedItems.length > 0) {
-      botopsWorker.consumeQueue({
-        date: new Date().toISOString().slice(0, 10),
-        dryRun: false,
-        maxItems: 1
-      }).catch((err) => {
-        writePersonalOsDiagnostic('botops.inbox', 'consume-trigger-failed', { error: String(err.message || err).slice(0, 300) });
+      const platform = req.body?.platform || 'wechat';
+      const channelId = req.body?.channelId || '';
+      const traceId = normalizeClientTraceId(req.body?.clientTraceId) || botopsTraceId('inbox');
+      if (channelId) {
+        pushBotOutbox(platform, channelId, `✅ 已收录消息并进入队列：${result.extractedItems.length} 项。trace=${traceId}`);
+      }
+      setImmediate(() => {
+        runBotopsQueueAndPush({
+          traceId,
+          dateKey: new Date().toISOString().slice(0, 10),
+          channelId,
+          platform,
+          label: 'inbox 队列'
+        }).catch((err) => {
+          writePersonalOsDiagnostic('botops.inbox', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
+        });
       });
     }
   } catch (error) {
@@ -3300,9 +3478,12 @@ app.post('/api/bot/command', async (req, res) => {
       });
     } else if (command.command === 'repo' && command.repoUrl) {
       // /repo <github_url> → 提交到 inbox 生成队列项，然后触发 worker
+      const traceId = botopsTraceId('repo');
+      const platform = req.body?.platform || 'wechat';
+      const channelId = req.body?.channelId || 'repo-command';
       const inboxResult = botopsWorker.handleInbox(ROOT, {
-        platform: req.body?.platform || 'manual',
-        channelId: req.body?.channelId || 'repo-command',
+        platform,
+        channelId,
         messageId: `repo_cmd_${Date.now()}`,
         sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
         raw: {
@@ -3317,61 +3498,41 @@ app.post('/api/bot/command', async (req, res) => {
       });
 
       const dryRun = req.body?.dryRun === true;
-      let workerResult = null;
       if (!dryRun) {
-        try {
-          workerResult = botopsWorker.consumeQueue({
-            date: new Date().toISOString().slice(0, 10),
-            dryRun: false,
-            maxItems: 1
+        pushBotOutbox(platform, channelId, `✅ 已接收工程拆解：${command.repoUrl}\n我会分阶段推送采集、模型切换和完成结果。trace=${traceId}`);
+        setImmediate(() => {
+          runBotopsQueueAndPush({
+            traceId,
+            dateKey: new Date().toISOString().slice(0, 10),
+            channelId,
+            platform,
+            label: '工程拆解'
           });
-          // 将 worker 结果推送到 outbox 供 AstrBot 轮询
-          if (workerResult && workerResult.ok && workerResult.processed > 0) {
-            try {
-              botopsWorker.pushWorkerResults(
-                workerResult,
-                req.body?.channelId || '',
-                req.body?.platform || 'wechat'
-              );
-              for (const item of (workerResult.items || [])) {
-                botopsWorker.pushDecompositionSummary(
-                  item,
-                  req.body?.channelId || '',
-                  req.body?.platform || 'wechat'
-                );
-                botopsWorker.pushDiagramCard(
-                  item,
-                  req.body?.channelId || '',
-                  req.body?.platform || 'wechat'
-                );
-              }
-            } catch (_) {}
-          }
-        } catch (workerError) {
-          workerResult = { ok: false, error: String(workerError.message || workerError) };
-        }
+        });
       }
 
       execution = {
         ok: true,
         mode: dryRun ? 'dry_run' : 'queued',
+        traceId,
         repoUrl: command.repoUrl,
         inboxStatus: inboxResult.status,
         queueItemCount: inboxResult.extractedItems?.length || 0,
-        worker: workerResult
-          ? { processed: workerResult.processed, completed: workerResult.completed, failed: workerResult.failed }
-          : null,
+        worker: null,
         hint: dryRun
           ? `[dry-run] 已识别 ${command.repoUrl}，未执行实际拆解。`
-          : `已加入工程拆解队列：${command.repoUrl}`
+          : `已接收工程拆解：${command.repoUrl}。trace=${traceId}`
       };
     } else if (command.command === 'repo' && !command.repoUrl) {
       execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /repo https://github.com/volcengine/OpenViking' };
     } else if (command.command === 'deeprepo' && command.repoUrl) {
       // /deeprepo <github_url> → 深度拆解，20 分钟超时
+      const traceId = botopsTraceId('deeprepo');
+      const platform = req.body?.platform || 'wechat';
+      const channelId = req.body?.channelId || 'deeprepo-command';
       const inboxResult = botopsWorker.handleInbox(ROOT, {
-        platform: req.body?.platform || 'manual',
-        channelId: req.body?.channelId || 'deeprepo-command',
+        platform,
+        channelId,
         messageId: `deeprepo_cmd_${Date.now()}`,
         sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
         raw: {
@@ -3388,53 +3549,31 @@ app.post('/api/bot/command', async (req, res) => {
       });
 
       const dryRun = req.body?.dryRun === true;
-      let workerResult = null;
       if (!dryRun) {
-        try {
-          workerResult = botopsWorker.consumeQueue({
-            date: new Date().toISOString().slice(0, 10),
-            dryRun: false,
-            maxItems: 1
+        pushBotOutbox(platform, channelId, `✅ 已接收深度拆解：${command.repoUrl}\n这条会更慢，我会持续推送证据采集、模型切换和最终结果。trace=${traceId}`);
+        setImmediate(() => {
+          runBotopsQueueAndPush({
+            traceId,
+            dateKey: new Date().toISOString().slice(0, 10),
+            channelId,
+            platform,
+            label: '深度拆解'
           });
-          if (workerResult && workerResult.ok && workerResult.processed > 0) {
-            try {
-              botopsWorker.pushWorkerResults(
-                workerResult,
-                req.body?.channelId || '',
-                req.body?.platform || 'wechat'
-              );
-              for (const item of (workerResult.items || [])) {
-                botopsWorker.pushDecompositionSummary(
-                  item,
-                  req.body?.channelId || '',
-                  req.body?.platform || 'wechat'
-                );
-                botopsWorker.pushDiagramCard(
-                  item,
-                  req.body?.channelId || '',
-                  req.body?.platform || 'wechat'
-                );
-              }
-            } catch (_) {}
-          }
-        } catch (workerError) {
-          workerResult = { ok: false, error: String(workerError.message || workerError) };
-        }
+        });
       }
 
       execution = {
         ok: true,
         mode: dryRun ? 'dry_run' : 'queued',
+        traceId,
         repoUrl: command.repoUrl,
         deepMode: true,
         inboxStatus: inboxResult.status,
         queueItemCount: inboxResult.extractedItems?.length || 0,
-        worker: workerResult
-          ? { processed: workerResult.processed, completed: workerResult.completed, failed: workerResult.failed }
-          : null,
+        worker: null,
         hint: dryRun
           ? `[dry-run] 已识别 ${command.repoUrl}（深度模式），未执行实际拆解。`
-          : `已加入深度拆解队列（20 分钟超时）：${command.repoUrl}`
+          : `已接收深度拆解：${command.repoUrl}。trace=${traceId}`
       };
     } else if (command.command === 'deeprepo' && !command.repoUrl) {
       execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /deeprepo https://github.com/volcengine/OpenViking' };
@@ -3455,6 +3594,7 @@ app.post('/api/bot/command', async (req, res) => {
     res.json({
       ...routeResult,
       execution,
+      hint: execution?.hint || routeResult.command?.hint || '',
       publish: false
     });
   } catch (error) {
@@ -3477,60 +3617,39 @@ app.post('/api/bot/chat', async (req, res) => {
   try {
     const text = String(req.body?.text || '').trim();
     const platform = String(req.body?.platform || 'wechat');
+    const channelId = String(req.body?.channelId || '').trim();
     const senderName = String(req.body?.sender?.name || req.body?.senderName || 'user');
     const profile = String(req.body?.profile || 'deepseek-v4-pro');
+    const traceId = botopsTraceId('chat');
 
     if (!text) {
       return res.status(400).json({ ok: false, error: 'text is required' });
     }
 
-    const config = providerResolver.loadProviderConfig();
-    const provider = providerResolver.resolveProfile(config, profile);
-    if (!provider || !provider.hasKey) {
-      writePersonalOsDiagnostic('botops.chat', 'no-provider', requestDiagnostics(req, { profile }));
-      return res.json({
-        ok: true,
-        mode: 'fallback',
-        reply: `[AegisFlow] 收到消息，但聊天模型未配置（profile: ${profile}）。请检查 config/providers.local.json。`
-      });
-    }
-
-    const systemPrompt = [
-      '你是 AegisFlow Personal OS 的知识助手。',
-      '你通过微信接收用户消息，用简洁清晰的中文回复。',
-      '回答要直接、有用，不需要客套话。',
-      '如果用户的问题涉及工程、代码、架构，从工程角度回答。',
-      '如果问题需要外部信息但你不知道，直接说明不确定。',
-      `当前对话平台：${platform}，用户：${senderName}。`
-    ].join('\n');
-
-    writePersonalOsDiagnostic('botops.chat', 'llm-started', requestDiagnostics(req, {
+    writePersonalOsDiagnostic('botops.chat', 'accepted', requestDiagnostics(req, {
+      traceId,
       profile,
-      model: provider.model,
+      channelId,
+      platform,
       textLength: text.length
     }));
 
-    const result = await providerResolver.callLLM(provider, systemPrompt, text, {
-      maxRetries: 1,
-      requestTimeoutMs: 60000,
-      temperature: 0.7,
-      emit: (event, data) => {
-        writePersonalOsDiagnostic('botops.chat.llm', event, requestDiagnostics(req, {
-          model: provider.model,
-          ...data
-        }));
-      }
-    });
-
-    writePersonalOsDiagnostic('botops.chat', 'llm-completed', requestDiagnostics(req, {
-      replyLength: result.content.length
-    }));
+    if (channelId) {
+      setImmediate(() => {
+        runBotChatAndPush({ traceId, text, platform, channelId, senderName, profile });
+      });
+    } else {
+      writePersonalOsDiagnostic('botops.chat', 'no-channel', { traceId, profile, platform });
+    }
 
     res.json({
       ok: true,
-      mode: 'llm',
-      model: provider.model,
-      reply: result.content
+      mode: 'accepted',
+      status: 'accepted',
+      traceId,
+      hint: channelId
+        ? `已接收，我会通过 outbox 推送思考过程和最终回复。trace=${traceId}`
+        : `已接收，但缺少 channelId，无法通过 outbox 推送。trace=${traceId}`
     });
   } catch (error) {
     writePersonalOsDiagnostic('botops.chat', 'error', requestDiagnostics(req), error);
@@ -3599,20 +3718,11 @@ app.get('/api/bot/outbox', (req, res) => {
       .filter((msg) => !msg.delivered && (!since || msg.createdAt > since))
       .slice(0, 10);
 
-    // 从 outbox 拉取后立即标记为 delivered，防止重复推送
-    if (messages.length > 0) {
-      const deliveredAt = new Date().toISOString();
-      const deliveredIds = new Set(messages.map((m) => m.id));
-      for (const msg of allMessages) {
-        if (deliveredIds.has(msg.id) && !msg.delivered) {
-          msg.delivered = true;
-          msg.deliveredAt = deliveredAt;
-        }
-      }
-      // 原地修改后 messages 中的对象引用也同步更新
-      const updatedContent = allMessages.map((m) => JSON.stringify(m)).join('\n') + '\n';
-      fs.writeFileSync(outboxPath, updatedContent, 'utf8');
-    }
+    writePersonalOsDiagnostic('botops.outbox', 'pulled', requestDiagnostics(req, {
+      dateKey,
+      since,
+      count: messages.length
+    }));
 
     res.json({ ok: true, messages });
   } catch (error) {
@@ -5294,18 +5404,30 @@ server.listen(PORT, () => {
   const BOTOPS_QUEUE_INTERVAL_MS = Number(process.env.BOTOPS_QUEUE_INTERVAL_MS || 5 * 60 * 1000);
   if (BOTOPS_QUEUE_INTERVAL_MS > 0) {
     const consumeBotopsQueue = () => {
-      try {
-        const result = botopsWorker.consumeQueue({
-          date: new Date().toISOString().slice(0, 10),
-          dryRun: false,
-          maxItems: 3
+      Promise.resolve(botopsWorker.consumeQueue({
+        date: new Date().toISOString().slice(0, 10),
+        dryRun: false,
+        maxItems: 3
+      }))
+        .then((result) => {
+          if (result && result.processed > 0) {
+            console.log(`[botops-scheduler] consumed ${result.processed} items, completed=${result.completed}, failed=${result.failed}`);
+            const groups = new Map();
+            for (const item of (result.items || [])) {
+              if (!item.channelId) continue;
+              const key = `${item.platform || 'wechat'}\n${item.channelId}`;
+              if (!groups.has(key)) groups.set(key, []);
+              groups.get(key).push(item);
+            }
+            for (const [key, items] of groups) {
+              const [platform, channelId] = key.split('\n');
+              pushBotWorkerArtifacts({ ...result, items, processed: items.length }, channelId, platform);
+            }
+          }
+        })
+        .catch((err) => {
+          console.error(`[botops-scheduler] error: ${err.message}`);
         });
-        if (result && result.processed > 0) {
-          console.log(`[botops-scheduler] consumed ${result.processed} items, completed=${result.completed}, failed=${result.failed}`);
-        }
-      } catch (err) {
-        console.error(`[botops-scheduler] error: ${err.message}`);
-      }
     };
     // 启动后 30 秒执行首次消费，之后按间隔定时执行
     setTimeout(() => {

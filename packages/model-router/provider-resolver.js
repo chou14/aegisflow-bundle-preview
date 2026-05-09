@@ -241,6 +241,8 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
           attempt,
           baseUrl: provider.baseUrl,
           model: provider.model,
+          enableThinking: !!provider.enableThinking,
+          reasoningEffort: provider.reasoningEffort || null,
           requestTimeoutMs,
           responseFormat
         });
