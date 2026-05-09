@@ -330,7 +330,8 @@ class PersonalOSBridge(Star):
             matched_platform = False
             for plat in platform_insts:
                 try:
-                    plat_name = str(plat.meta().name or "").lower()
+                    plat_meta_name = str(plat.meta().name or "")
+                    plat_name = plat_meta_name.lower()
                 except Exception:
                     continue
                 # 匹配 wechat / weixin_oc
@@ -348,6 +349,7 @@ class PersonalOSBridge(Star):
                     session = MessageSesion(
                         session_id=channel_id,
                         message_type=MessageType.FRIEND_MESSAGE,
+                        platform_name=plat_meta_name,
                     )
                     chain = MessageChain()
                     components = []

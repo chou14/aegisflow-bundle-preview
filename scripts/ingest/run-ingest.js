@@ -1391,7 +1391,9 @@ if (require.main === module) {
   runIngest(opts)
     .then((result) => {
       console.log(JSON.stringify(result, null, 2));
-      if (!result.ok) process.exit(1);
+      // ok=true 时也必须显式退出，防止 HTTP keep-alive 等异步句柄
+      // 导致子进程挂起 → worker 超时误杀 → 误报 "1 failed"
+      process.exit(result.ok ? 0 : 1);
     })
     .catch((error) => {
       ingestLog('run-failed', { args: process.argv.slice(2) }, error);

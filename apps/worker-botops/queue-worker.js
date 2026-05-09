@@ -5,7 +5,7 @@
  * 根据 routing 字段分派到不同的处理流程。
  *
  * 支持的路由类型：
- *   - engineering_decomposition      → /repo 命令，5 分钟超时
+ *   - engineering_decomposition      → /repo 命令，10 分钟超时
  *   - engineering_decomposition_deep → /deeprepo 命令，20 分钟超时
  *   - trend_collect                  → 调用 TrendShift adapter 采集趋势项目
  *   - 其他                           → 记录日志，暂不处理
@@ -28,9 +28,11 @@ const QUEUE_DIR = path.join(ROOT, 'runtime', 'botops', 'queue');
 const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 const LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'botops');
 
-// 按 routing 类型配置差异化超时：/repo 5 分钟，/deeprepo 20 分钟
+// 按 routing 类型配置差异化超时：/repo 10 分钟，/deeprepo 20 分钟
+// LLM 5 模型降级链最坏情况 5×180s=900s，10 分钟覆盖 2~3 模型成功的典型路径
+// 可通过环境变量 BOTOPS_TIMEOUT_REPO_MS / BOTOPS_TIMEOUT_DEEP_MS 覆盖
 const TIMEOUT_PRESETS = {
-  engineering_decomposition: Number(process.env.BOTOPS_TIMEOUT_REPO_MS || 300000),       // 5 分钟
+  engineering_decomposition: Number(process.env.BOTOPS_TIMEOUT_REPO_MS || 600000),       // 10 分钟
   engineering_decomposition_deep: Number(process.env.BOTOPS_TIMEOUT_DEEP_MS || 1200000)   // 20 分钟
 };
 const MAX_TIMEOUT_CEILING_MS = Number(process.env.BOTOPS_TIMEOUT_CEILING_MS || 1200000);  // 20 分钟硬上限
