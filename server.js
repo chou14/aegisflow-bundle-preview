@@ -240,19 +240,45 @@ function pushBotWorkerArtifacts(workerResult, channelId, platform = 'wechat') {
   }
 }
 
-async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label }) {
+async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label, items }) {
   const startedAt = Date.now();
   try {
     writePersonalOsDiagnostic('botops.async', 'worker-started', {
-      traceId, dateKey, channelId, platform, label
+      traceId, dateKey, channelId, platform, label, hasItems: !!(items && items.length)
     });
     pushBotOutbox(platform, channelId, `🧭 ${label} 已接力到后台 worker，开始处理。trace=${traceId}`);
 
-    const workerResult = await botopsWorker.consumeQueue({
-      date: dateKey,
-      dryRun: false,
-      maxItems: 1
-    });
+    let workerResult;
+    if (items && items.length > 0) {
+      // inbox/command 主动触发：直接处理已知 items，不跟 scheduler 抢 consumeQueue 锁
+      const results = [];
+      for (const item of items) {
+        const result = await botopsWorker.processItem({
+          id: item.id,
+          type: item.type,
+          url: item.url,
+          text: item.text,
+          routing: item.routing,
+          priority: item.priority,
+          dryRun: false
+        });
+        results.push({ ...result, channelId: item.channelId || channelId, platform: item.platform || platform });
+      }
+      workerResult = {
+        ok: true,
+        date: dateKey,
+        processed: results.length,
+        completed: results.filter((r) => r.status === 'completed').length,
+        failed: results.filter((r) => r.status === 'failed').length,
+        items: results
+      };
+    } else {
+      workerResult = await botopsWorker.consumeQueue({
+        date: dateKey,
+        dryRun: false,
+        maxItems: 1
+      });
+    }
 
     if (workerResult && workerResult.processed > 0) {
       pushBotWorkerArtifacts(workerResult, channelId, platform);
@@ -3437,7 +3463,8 @@ app.post('/api/bot/inbox', (req, res) => {
           dateKey: new Date().toISOString().slice(0, 10),
           channelId,
           platform,
-          label: 'inbox 队列'
+          label: 'inbox 队列',
+          items: result.extractedItems
         }).catch((err) => {
           writePersonalOsDiagnostic('botops.inbox', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
         });
@@ -3506,7 +3533,8 @@ app.post('/api/bot/command', async (req, res) => {
             dateKey: new Date().toISOString().slice(0, 10),
             channelId,
             platform,
-            label: '工程拆解'
+            label: '工程拆解',
+            items: inboxResult.extractedItems
           });
         });
       }
@@ -3557,7 +3585,8 @@ app.post('/api/bot/command', async (req, res) => {
             dateKey: new Date().toISOString().slice(0, 10),
             channelId,
             platform,
-            label: '深度拆解'
+            label: '深度拆解',
+            items: inboxResult.extractedItems
           });
         });
       }
