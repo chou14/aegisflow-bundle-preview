@@ -151,9 +151,18 @@ function assertQuality(decomposition, evidence, resultMeta = {}, options = {}) {
   return result;
 }
 
+/**
+ * 非抛异常版质量门禁：始终返回结果对象，调用方自行决定降级保存还是拒绝。
+ * result.ok === false 时按 llm_subpar 保存，保留所有 errors/warnings 供用户查看。
+ */
+function checkQuality(decomposition, evidence, resultMeta = {}, options = {}) {
+  return validateDecomposition(decomposition, evidence, resultMeta, options);
+}
+
 module.exports = {
   validateEvidence,
   validateDecomposition,
   assertQuality,
+  checkQuality,
   evidenceCoverage
 };

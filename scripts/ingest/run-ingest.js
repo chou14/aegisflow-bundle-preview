@@ -937,14 +937,25 @@ async function runIngest(options = {}) {
       decomposition.mermaid.component_dag = generateGithubDag(evidence);
     }
 
-    const gateResult = qualityGate.assertQuality(decomposition, evidence, resultMeta, { requirePackageManifest: false });
-    ingestLog('quality-gate-passed', { runId, repo: evidence.target.repo, metrics: gateResult.metrics, warnings: gateResult.warnings });
+    const gateResult = qualityGate.checkQuality(decomposition, evidence, resultMeta, { requirePackageManifest: false });
+    if (!gateResult.ok) {
+      resultMeta.analysisMode = 'llm_subpar';
+      resultMeta.qualityWarnings = gateResult.errors;
+      ingestLog('quality-gate-subpar', {
+        runId, repo: evidence.target.repo,
+        errors: gateResult.errors, warnings: gateResult.warnings,
+        metrics: gateResult.metrics
+      });
+    } else {
+      ingestLog('quality-gate-passed', { runId, repo: evidence.target.repo, metrics: gateResult.metrics, warnings: gateResult.warnings });
+    }
 
     const cardPath = path.join(REPO_CARDS_DIR, `${date}-${slugify(evidence.target.repo)}-local.md`);
     const cardContent = renderEngineeringDecompositionCard(decomposition, evidence, resultMeta);
     fs.writeFileSync(cardPath, cardContent, 'utf8');
     ingestLog('card-written', { runId, repo: evidence.target.repo, cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'), analysisMode: resultMeta.analysisMode });
 
+    const quality = resultMeta.analysisMode === 'llm' ? 'normal' : 'low';
     return {
       ok: true,
       date,
@@ -953,12 +964,12 @@ async function runIngest(options = {}) {
       sourceUrl: evidence.target.url,
       mode,
       analysisMode: resultMeta.analysisMode,
-      analysisQuality: 'normal',
+      analysisQuality: quality,
       modelProfile: resultMeta.modelProfile,
       cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
       componentsDetected: (decomposition.engineering_components || []).length,
       thoughtsDetected: (decomposition.engineering_thoughts || []).length,
-      qualityGate: { ok: true, metrics: gateResult.metrics, warnings: gateResult.warnings }
+      qualityGate: { ok: gateResult.ok, metrics: gateResult.metrics, warnings: gateResult.warnings, errors: gateResult.errors }
     };
   }
 
@@ -1100,13 +1111,27 @@ async function runIngest(options = {}) {
       decomposition.mermaid.component_dag = generateGithubDag(evidence);
     }
 
-    const gateResult = qualityGate.assertQuality(decomposition, evidence, resultMeta);
-    ingestLog('quality-gate-passed', {
-      runId,
-      repo: parsed.fullName,
-      metrics: gateResult.metrics,
-      warnings: gateResult.warnings
-    });
+    const gateResult = qualityGate.checkQuality(decomposition, evidence, resultMeta);
+    if (!gateResult.ok) {
+      resultMeta.analysisMode = 'llm_subpar';
+      resultMeta.qualityWarnings = gateResult.errors;
+      ingestLog('quality-gate-subpar', {
+        runId,
+        repo: parsed.fullName,
+        errors: gateResult.errors,
+        warnings: gateResult.warnings,
+        metrics: gateResult.metrics
+      });
+      const errorsSummary = gateResult.errors.slice(0, 3).join('; ').slice(0, 200);
+      notifyProgress(channelId, `⚠️ ${parsed.fullName} 拆解完成但质量不足（llm_subpar）：${errorsSummary}，已降级保存`, platform);
+    } else {
+      ingestLog('quality-gate-passed', {
+        runId,
+        repo: parsed.fullName,
+        metrics: gateResult.metrics,
+        warnings: gateResult.warnings
+      });
+    }
 
     // 写入 Markdown
     const cardPath = path.join(
@@ -1159,8 +1184,11 @@ async function runIngest(options = {}) {
       completedByModel: completedByModel || resultMeta.completedByModel || '',
       evidenceErrors: (evidence.errors || []).length
     });
-    const completedByMsg = completedByModel ? ` | 完成模型：${completedByModel}` : '';
-    notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想${completedByMsg} → knowledge/daily-reading/repo-cards/`, platform);
+    if (gateResult.ok) {
+      const completedByMsg = completedByModel ? ` | 完成模型：${completedByModel}` : '';
+      notifyProgress(channelId, `✅ 拆解完成：${parsed.fullName} — ${compDetected} 组件, ${thoughtDetected} 思想${completedByMsg} → knowledge/daily-reading/repo-cards/`, platform);
+    }
+    const quality = resultMeta.analysisMode === 'llm' ? 'normal' : 'low';
     return {
       ok: true,
       date,
@@ -1169,7 +1197,7 @@ async function runIngest(options = {}) {
       sourceUrl: url,
       mode: 'engineering-decomposition',
       analysisMode: resultMeta.analysisMode,
-      analysisQuality: resultMeta.analysisMode === 'llm' ? 'normal' : 'low',
+      analysisQuality: quality,
       modelProfile: resultMeta.modelProfile,
       completedByModel: completedByModel || resultMeta.completedByModel || '',
       cardPath: path.relative(ROOT, cardPath).replace(/\\/g, '/'),
@@ -1182,7 +1210,7 @@ async function runIngest(options = {}) {
       hasMermaidDataflow: !!(decomposition.mermaid || {}).data_flow,
       llmError: resultMeta.llmError || null,
       evidenceErrors: (evidence.errors || []).length,
-      qualityGate: { ok: true, metrics: gateResult.metrics, warnings: gateResult.warnings }
+      qualityGate: { ok: gateResult.ok, metrics: gateResult.metrics, warnings: gateResult.warnings, errors: gateResult.errors }
     };
   }
 
