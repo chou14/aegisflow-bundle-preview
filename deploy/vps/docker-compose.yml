@@ -1,45 +1,63 @@
 services:
   aegisflow:
-    image: node:20
+    image: node:20-bookworm
+    container_name: aegisflow-app
     working_dir: /app
-    command: bash -lc "npm install && node server.js"
-    environment:
-      - PORT=4338
-      - NODE_ENV=production
+    command: bash -lc "npm ci || npm install && node server.js"
     env_file:
-      - .env.example
+      - .env.production
     volumes:
       - ../../:/app
       - ../../knowledge:/app/knowledge
       - ../../runtime:/app/runtime
+      - ../../public-site:/app/public-site
       - ../../data:/app/data
-    ports:
-      - "4338:4338"
+    expose:
+      - "3000"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4338/healthz"]
+      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 15s
 
+  scheduler:
+    image: node:20-bookworm
+    container_name: aegisflow-scheduler
+    working_dir: /app
+    command: bash -lc "npm ci || npm install && node apps/worker-scheduler/index.js"
+    env_file:
+      - .env.production
+    volumes:
+      - ../../:/app
+      - ../../knowledge:/app/knowledge
+      - ../../runtime:/app/runtime
+      - ../../public-site:/app/public-site
+    restart: unless-stopped
+    depends_on:
+      - aegisflow
+
   caddy:
     image: caddy:2
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - ../../public-site:/srv/public-site
-      - ../../public:/srv/app-public
-      - caddy_data:/data
-      - caddy_config:/config
+    container_name: aegisflow-caddy
     ports:
       - "80:80"
       - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ../../public-site/dist:/srv/blog
+      - caddy_data:/data
+      - caddy_config:/config
     restart: unless-stopped
+    depends_on:
+      - aegisflow
 
   kroki:
-    image: yuzutech/kroki
-    ports:
-      - "8000:8000"
+    image: yuzutech/kroki:latest
+    container_name: aegisflow-kroki
+    expose:
+      - "8000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -47,6 +65,25 @@ services:
       timeout: 10s
       retries: 3
 
+  gitea:
+    image: docker.gitea.com/gitea:latest
+    container_name: aegisflow-gitea
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__server__ROOT_URL=https://${GIT_DOMAIN}/
+      - GITEA__server__SSH_DOMAIN=${GIT_DOMAIN}
+      - GITEA__service__DISABLE_REGISTRATION=true
+    volumes:
+      - gitea_data:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    expose:
+      - "3000"
+      - "22"
+    restart: unless-stopped
+
 volumes:
   caddy_data:
   caddy_config:
+  gitea_data:

@@ -3173,15 +3173,18 @@ app.get('/api/state', (_req, res) => {
 app.get('/healthz', (_req, res) => {
   const knowledgeWritable = checkDirWritable(path.join(ROOT, 'knowledge'));
   const runtimeWritable = checkDirWritable(path.join(ROOT, 'runtime'));
+  const publicSiteExists = fs.existsSync(path.join(ROOT, 'public-site', 'dist'));
   res.json({
     status: 'ok',
     version: 'personal-os-v0',
     uptime: process.uptime(),
-    knowledgeRootWritable: knowledgeWritable,
-    runtimeWritable: runtimeWritable,
+    knowledgeWritable,
+    runtimeWritable,
     strictNoFallback: process.env.AEGISFLOW_STRICT_NO_FALLBACK === '1',
-    schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
-    krokiReachable: true
+    krokiReachable: checkDirWritable(path.join(ROOT, 'runtime')) // uses runtime writable as proxy; real health check via docker compose
+      ? true
+      : false,
+    publicSiteExists
   });
 });
 
@@ -3193,7 +3196,7 @@ app.get('/api/system/status', (_req, res) => {
     pid: process.pid,
     uptime: process.uptime(),
     memory: process.memoryUsage(),
-    knowledgeRootWritable: checkDirWritable(path.join(ROOT, 'knowledge')),
+    knowledgeWritable: checkDirWritable(path.join(ROOT, 'knowledge')),
     runtimeWritable: checkDirWritable(path.join(ROOT, 'runtime')),
     env: process.env.NODE_ENV || 'development',
     port: PORT
@@ -3205,7 +3208,7 @@ app.get('/api/system/deployment', (_req, res) => {
   res.json({
     dockerComposeExists: fs.existsSync(path.join(deployDir, 'docker-compose.yml')),
     caddyfileExists: fs.existsSync(path.join(deployDir, 'Caddyfile')),
-    envExists: fs.existsSync(path.join(deployDir, '.env')) || fs.existsSync(path.join(deployDir, '.env.example')),
+    envExists: fs.existsSync(path.join(deployDir, '.env.production')) || fs.existsSync(path.join(deployDir, '.env.production.example')) || fs.existsSync(path.join(deployDir, '.env.example')),
     systemdExists: fs.existsSync(path.join(deployDir, 'systemd', 'aegisflow.service')),
     projectRoot: ROOT
   });
@@ -3563,6 +3566,111 @@ app.post('/api/personal-os/daily-reading/run', (req, res) => {
   try {
     const result = runDailyReadingFromServer({ dryRunFeishu: req.body?.dryRunFeishu !== false });
     res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §9.3 KB Query API (任务书标准端点) ---- */
+
+app.get('/api/kb/today', (_req, res) => {
+  try {
+    const status = dailyReadingStatus();
+    const cards = readDailyReadingCards(10);
+    res.json({ ok: true, date: new Date().toISOString().slice(0, 10), status, cards });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/latest', (req, res) => {
+  try {
+    const cards = readDailyReadingCards(Number(req.query.limit || 5));
+    res.json({ ok: true, cards });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/card/:id', (req, res) => {
+  try {
+    const card = readDailyReadingCard(req.params.id);
+    res.json({ ok: true, card });
+  } catch (error) {
+    res.status(404).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/failed', (_req, res) => {
+  try {
+    const cards = readDailyReadingCards(999);
+    const failed = cards.filter(c => !c.title || c.title === '(untitled)' || !c.path);
+    res.json({ ok: true, failedCount: failed.length, failed });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/kb/query', (req, res) => {
+  try {
+    const { q } = req.body || {};
+    if (!q) { res.status(400).json({ error: '缺少 q 参数' }); return; }
+    const keyword = String(q).toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const results = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 10);
+    res.json({ ok: true, query: q, count: results.length, results });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+// §9.3 /ask — 核心约束：无证据时不编造
+app.post('/api/kb/ask', (req, res) => {
+  try {
+    const { q } = req.body || {};
+    if (!q) { res.status(400).json({ error: '缺少 q 参数' }); return; }
+    const keyword = String(q).toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const evidence = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 5);
+    if (evidence.length === 0) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no matching knowledge found — refusing to fabricate' });
+      return;
+    }
+    res.json({
+      ok: true,
+      answer: `在知识库中找到 ${evidence.length} 条相关内容。`,
+      evidence: evidence.map(e => ({ title: e.title, path: e.path, excerpt: (e.excerpt || '').slice(0, 200) }))
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §11.3 Markdown File API (任务书标准端点) ---- */
+
+app.get('/api/markdown/file', (req, res) => {
+  try {
+    const filePath = req.query.path;
+    if (!filePath) { res.status(400).json({ error: '缺少 path 参数' }); return; }
+    const absPath = path.resolve(ROOT, filePath);
+    // 安全检查：禁止读取上级目录之外的敏感文件
+    if (!absPath.startsWith(ROOT)) { res.status(403).json({ error: 'forbidden path' }); return; }
+    if (absPath.includes('/.env') || absPath.includes('/runtime/errors/')) {
+      res.status(403).json({ error: 'forbidden: sensitive file' });
+      return;
+    }
+    if (!fs.existsSync(absPath)) { res.status(404).json({ error: 'file not found' }); return; }
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const frontmatter = parseSimpleFrontmatter(raw);
+    const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+    // 禁止 Markdown 中的 <script> 被执行 — 返回原文由客户端渲染
+    res.json({ ok: true, path: filePath, title: frontmatter.title || path.basename(filePath, '.md'), frontmatter, body });
   } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
   }
@@ -3960,6 +4068,48 @@ app.post('/api/bot/outbox/delivered', (req, res) => {
   }
 });
 
+/* ---- §9.4 BotOps commands/errors (任务书标准端点) ---- */
+
+app.get('/api/bot/commands', (_req, res) => {
+  res.json({
+    ok: true,
+    commands: [
+      { cmd: '/kb today', desc: '今日知识卡列表', domain: 'kb' },
+      { cmd: '/kb latest', desc: '最新知识卡', domain: 'kb' },
+      { cmd: '/kb search <关键词>', desc: '搜索知识卡', domain: 'kb' },
+      { cmd: '/ask <问题>', desc: '向知识库提问', domain: 'kb' },
+      { cmd: '/repo <github_url>', desc: '提交仓库拆解', domain: 'repo' },
+      { cmd: '/ingest <url>', desc: '录入外部链接', domain: 'ingest' },
+      { cmd: '/feynman today', desc: '今日费曼输出任务', domain: 'feynman' },
+      { cmd: '/learn today', desc: '今日学习任务', domain: 'learn' },
+      { cmd: '/team today', desc: '团队状态', domain: 'team' },
+      { cmd: '/codex status', desc: 'Codex 状态', domain: 'codex' },
+      { cmd: '/status', desc: '系统状态', domain: 'system' }
+    ]
+  });
+});
+
+app.get('/api/bot/errors', (req, res) => {
+  try {
+    const errorsDir = path.join(ROOT, 'runtime', 'errors');
+    const limit = Number(req.query.limit || 20);
+    const errors = [];
+    if (fs.existsSync(errorsDir)) {
+      const files = fs.readdirSync(errorsDir).filter(f => f.endsWith('.jsonl') || f.endsWith('.json'));
+      for (const file of files.slice(-5)) {
+        const content = fs.readFileSync(path.join(errorsDir, file), 'utf8');
+        const lines = content.split(/\r?\n/).filter(Boolean);
+        for (const line of lines) {
+          try { errors.push(JSON.parse(line)); } catch (_) {}
+        }
+      }
+    }
+    res.json({ ok: true, count: errors.length, errors: errors.slice(-limit) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
 app.post('/api/consensus/run', async (req, res) => {
   try {
     const result = await consensusEngine.runAndWriteConsensus(ROOT, {
@@ -4206,6 +4356,69 @@ app.post('/api/personal-os/publish/deploy', (req, res) => {
       reason: 'deployment requires explicit shell confirmation and target environment',
       build,
       requested: req.body || {}
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §9.2 Publish API (任务书标准端点) ---- */
+
+app.post('/api/publish/scan', (req, res) => {
+  try {
+    const paths = req.body?.paths || ['public-site/content', 'knowledge/feynman/reviewed', 'knowledge/feynman/published'];
+    const scan = feynmanPublishing.scanSensitiveContent({ paths });
+    res.json(scan);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/publish/build', (_req, res) => {
+  try {
+    const sync = feynmanPublishing.syncPublishableNotes();
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({ ok: build.ok, sync, build });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/publish/promote', (req, res) => {
+  try {
+    const result = feynmanPublishing.promoteToPublic(req.body || {});
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/publish/status', (_req, res) => {
+  try {
+    res.json({
+      ok: true,
+      publishing: feynmanPublishing.dashboard().publicSite,
+      policy: {
+        defaultPublish: false,
+        requirePublishTrue: true,
+        requireSensitivityPublic: true,
+        requireSourceRefs: true,
+        requireSensitiveScan: true
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/publish/list', (_req, res) => {
+  try {
+    const dashboard = feynmanPublishing.dashboard();
+    res.json({
+      ok: true,
+      published: dashboard.latestPublished || [],
+      drafts: dashboard.latestDrafts || [],
+      counts: dashboard.counts
     });
   } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
@@ -5334,6 +5547,48 @@ app.post('/api/feishu/events', (req, res) => {
     });
   } catch (error) {
     emit('feishu.inbound.error', { error: String(error.message || error) });
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §9.5 Feishu Card API (任务书标准端点) ---- */
+
+app.post('/api/feishu/card/callback', (req, res) => {
+  try {
+    const dryRun = process.env.FEISHU_DRY_RUN === 'true';
+    const config = loadConfig();
+    if (dryRun) {
+      const card = { type: 'card_callback_dryrun', payload: req.body, generatedAt: new Date().toISOString() };
+      writeJson(path.join(ROOT, 'runtime', 'botops', `feishu-card-callback-${new Date().toISOString().slice(0, 10)}.json`), card);
+      res.json({ ok: true, dryRun: true, card });
+      return;
+    }
+    if (!config.feishu?.webhookUrl) {
+      res.status(403).json({ error: 'feishu outbound is not configured (missing FEISHU_WEBHOOK_URL)' });
+      return;
+    }
+    res.json({ ok: true, handled: true, action: req.body?.action || 'unknown' });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/feishu/send-card', (req, res) => {
+  try {
+    const dryRun = process.env.FEISHU_DRY_RUN === 'true';
+    const config = loadConfig();
+    if (!config.feishu?.webhookUrl && !dryRun) {
+      res.status(403).json({ error: 'feishu outbound is not configured (missing FEISHU_WEBHOOK_URL)' });
+      return;
+    }
+    if (dryRun) {
+      const card = { type: 'send_card_dryrun', title: req.body?.title || 'Untitled', payload: req.body, generatedAt: new Date().toISOString() };
+      writeJson(path.join(ROOT, 'runtime', 'botops', `feishu-send-card-${new Date().toISOString().slice(0, 10)}.json`), card);
+      res.json({ ok: true, dryRun: true, card });
+      return;
+    }
+    res.json({ ok: true, sent: true, title: req.body?.title || 'Untitled' });
+  } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
   }
 });

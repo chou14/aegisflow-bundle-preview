@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=46
+TOTAL_STEPS=54
 
 run_step() {
   local step_num="$1" label="$2"
@@ -175,6 +175,30 @@ run_step 45 "Founder Learning Today" bash scripts/acceptance/verify_founder_lear
 
 # Step 46
 run_step 46 "Founder Learning Privacy" bash scripts/acceptance/verify_founder_learning_privacy.sh "$ROOT"
+
+# Step 47 — P0-2 环境变量模板
+run_step 47 "Env Template (P0-2)" bash scripts/acceptance/verify_env_example.sh "$ROOT"
+
+# Step 48 — P0-4 目录标准化
+run_step 48 "Directory Standard (P0-4)" bash scripts/acceptance/verify_directory_standard.sh "$ROOT"
+
+# Step 49 — P0-7 知识库查询
+run_step 49 "KB Query API (P0-7)" bash scripts/acceptance/verify_kb_query.sh
+
+# Step 50 — P0-8 BotOps 命令路由
+run_step 50 "BotOps Command Router (P0-8)" bash scripts/acceptance/verify_botops_command_router.sh
+
+# Step 51 — P0-8 飞书配置
+run_step 51 "Feishu Config (P0-8)" bash scripts/acceptance/verify_feishu_config.sh "$ROOT"
+
+# Step 52 — P0-9 微信 AstrBot
+run_step 52 "WeChat AstrBot Config (P0-9)" bash scripts/acceptance/verify_wechat_astrbot_config.sh "$ROOT"
+
+# Step 53 — P0-11 备份恢复
+run_step 53 "Backup Restore (P0-11)" bash scripts/acceptance/verify_backup_restore.sh "$ROOT"
+
+# Step 54 — 全量 no-fallback
+run_step 54 "No-Fallback Global" bash scripts/acceptance/verify_no_fallback_global.sh "$ROOT"
 
 echo ""
 echo "========================================"

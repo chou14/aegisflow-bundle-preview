@@ -1,21 +1,30 @@
-your-domain.com {
-    reverse_proxy aegisflow:3000
-
-    handle_path /site/* {
-        root * /srv/public-site
-        file_server
-    }
-
-    handle_path /static/* {
-        root * /srv/app-public
-        file_server
-    }
-
+{$APP_DOMAIN} {
     encode gzip zstd
-
+    reverse_proxy aegisflow:3000
     header {
         X-Content-Type-Options nosniff
         X-Frame-Options DENY
         Referrer-Policy strict-origin-when-cross-origin
     }
 }
+
+{$BLOG_DOMAIN} {
+    encode gzip zstd
+    root * /srv/blog
+    file_server
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}
+
+{$GIT_DOMAIN} {
+    encode gzip zstd
+    reverse_proxy gitea:3000
+}
+
+# P1 optional: AstrBot WebUI
+# {$BOT_DOMAIN} {
+#     encode gzip zstd
+#     reverse_proxy astrobot:6180
+# }

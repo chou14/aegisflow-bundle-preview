@@ -1,0 +1,1293 @@
+{
+  "id": "risk_report_2026-05-10",
+  "date": "2026-05-10",
+  "generatedAt": "2026-05-10T01:00:08.966Z",
+  "risks": [
+    {
+      "id": "risk_18d5b0ab49",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_001",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.958Z",
+      "publish": false
+    },
+    {
+      "id": "risk_89b35cc5e2",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_001",
+      "evidence": [
+        "hoursSinceUpdate=178",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.958Z",
+      "publish": false
+    },
+    {
+      "id": "risk_4dda9716c1",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_003",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.958Z",
+      "publish": false
+    },
+    {
+      "id": "risk_351d35650f",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_003",
+      "evidence": [
+        "hoursSinceUpdate=178",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.958Z",
+      "publish": false
+    },
+    {
+      "id": "risk_7b6ee54fb6",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_005",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.958Z",
+      "publish": false
+    },
+    {
+      "id": "risk_b49da9a653",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_005",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_76b38d9b10",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_007",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_21f7c80e36",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_007",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_496577c30b",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_009",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_d30379bc96",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_009",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_cddce9abe7",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_011",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_ccd346b29c",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_011",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_8f6cf6a400",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_013",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.959Z",
+      "publish": false
+    },
+    {
+      "id": "risk_110fd47f6a",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_013",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_bd549a7f99",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260502_015",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_b70df8834a",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260502_015",
+      "evidence": [
+        "hoursSinceUpdate=177",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_1cccaca8de",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_001",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_4a2ca08ae4",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_001",
+      "evidence": [
+        "hoursSinceUpdate=168",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_f863526c02",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_003",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e5eac926b8",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_003",
+      "evidence": [
+        "hoursSinceUpdate=168",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_022b860dc7",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_005",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_0b741d01bb",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_005",
+      "evidence": [
+        "hoursSinceUpdate=168",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.960Z",
+      "publish": false
+    },
+    {
+      "id": "risk_8b462bab58",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_007",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_9f1926cfdb",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_007",
+      "evidence": [
+        "hoursSinceUpdate=168",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e80c3476b1",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_009",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5f2fa1c3dc",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_009",
+      "evidence": [
+        "hoursSinceUpdate=168",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_83eb071c09",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_011",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_052bb2b668",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_011",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5273b891bd",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_013",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_9ba6a9ab6d",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_013",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_b41525b672",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_015",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_f1c35a5c7e",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_015",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_638da052db",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_017",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.961Z",
+      "publish": false
+    },
+    {
+      "id": "risk_046ac644f7",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_017",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_28d3adfda8",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_019",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_d4e8906cea",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_019",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_6ba0f14bdf",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_021",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e1c46fe16b",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_021",
+      "evidence": [
+        "hoursSinceUpdate=162",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_c977ed576d",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_023",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_cade2e6117",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_023",
+      "evidence": [
+        "hoursSinceUpdate=154",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_be84be62d1",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_025",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e9e4d0e637",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_025",
+      "evidence": [
+        "hoursSinceUpdate=154",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.962Z",
+      "publish": false
+    },
+    {
+      "id": "risk_34bbe14df2",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_027",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_6804703d41",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_027",
+      "evidence": [
+        "hoursSinceUpdate=154",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_23dea3ca1f",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_029",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_ea67f06315",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_029",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_ea4a22dc46",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_031",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_396f01af6e",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_031",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5dd319789a",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_033",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_8c0b8c6273",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_033",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_22cdca63e8",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260503_035",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_a35e3d59c0",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260503_035",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_343b0e75f0",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260504_001",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_64188155e1",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260504_001",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_cd4a0fcf61",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260504_003",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.963Z",
+      "publish": false
+    },
+    {
+      "id": "risk_efd5ede238",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260504_003",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_16e8266ada",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "missing_standup",
+      "subject": "task_20260504_005",
+      "evidence": [
+        "owner=leader",
+        "date=2026-05-10",
+        "task=Product Loop and TeamOps acceptance implementation"
+      ],
+      "recommendation": "当前信号显示站会信息缺失，建议 leader 要求补充今日进展、阻塞和下一步验收物。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_6022129822",
+      "date": "2026-05-10",
+      "level": "high",
+      "signal": "task_no_update_48h",
+      "subject": "task_20260504_005",
+      "evidence": [
+        "hoursSinceUpdate=145",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务存在停滞风险，建议拆出 30 分钟内能提交的证据动作。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5e6f06b42a",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260504_005",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_b1a3928817",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260504_003",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_f1619f7427",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260504_001",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_c6398bf670",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_035",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_ae7f7a2bc1",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_033",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.964Z",
+      "publish": false
+    },
+    {
+      "id": "risk_0a621a3994",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_031",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_1f19132c1d",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_029",
+      "evidence": [
+        "hoursOpen=145",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_6184a1fe41",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_027",
+      "evidence": [
+        "hoursOpen=154",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_036c746c65",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_025",
+      "evidence": [
+        "hoursOpen=154",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_be8ab4cbba",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_023",
+      "evidence": [
+        "hoursOpen=154",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e3eec5dc51",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_021",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_8437105999",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_019",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e3a2c7f67e",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_017",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5f8179095e",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_015",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_409bcf25f1",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_013",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5ff50d7d95",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_011",
+      "evidence": [
+        "hoursOpen=162",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.965Z",
+      "publish": false
+    },
+    {
+      "id": "risk_395282113d",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_009",
+      "evidence": [
+        "hoursOpen=168",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_56c2ca548a",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_007",
+      "evidence": [
+        "hoursOpen=168",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_78cf952d17",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_005",
+      "evidence": [
+        "hoursOpen=168",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_3d63cee469",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_003",
+      "evidence": [
+        "hoursOpen=168",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_045b7ac278",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260503_001",
+      "evidence": [
+        "hoursOpen=168",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_03ac144b52",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_015",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_2350987118",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_013",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_d0e642b4b2",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_011",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_3c4ff8a74e",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_009",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_981591118b",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_007",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e2a779839a",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_005",
+      "evidence": [
+        "hoursOpen=177",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_01b2e2a5f8",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_003",
+      "evidence": [
+        "hoursOpen=178",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    },
+    {
+      "id": "risk_6d5ce896c2",
+      "date": "2026-05-10",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_001",
+      "evidence": [
+        "hoursOpen=178",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-10T01:00:08.966Z",
+      "publish": false
+    }
+  ],
+  "allowedSignals": [
+    "missing_standup",
+    "task_no_update_24h",
+    "task_no_update_48h",
+    "review_timeout",
+    "promise_unresolved",
+    "repeated_delay",
+    "completed_without_acceptance"
+  ],
+  "publish": false
+}
