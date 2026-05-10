@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -429,10 +430,14 @@ class PersonalOSBridge(Star):
                     )
                     chain = MessageChain()
                     components = []
+                    tmp_path = None
                     if text:
                         components.append(Plain(text))
                     if image_url:
-                        components.append(Image(url=image_url))
+                        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".png")
+                        os.close(tmp_fd)
+                        urllib.request.urlretrieve(image_url, tmp_path)
+                        components.append(Image(file=tmp_path))
                     if components:
                         chain.chain = components
                         await plat.send_by_session(session, chain)
@@ -456,6 +461,9 @@ class PersonalOSBridge(Star):
                         message=str(exc)[:200],
                     )
                     continue
+                finally:
+                    if tmp_path and os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
                 break
             if not matched_platform:
                 self._trace(
