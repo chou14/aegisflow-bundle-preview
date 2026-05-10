@@ -1,7 +1,7 @@
 const inboxRouter = require('./inbox-router');
 const { botStatus } = require('./bot-status-reporter');
 const { runTrend, fetchRealTrendItems } = require('./trend-scheduler');
-const { consumeQueue } = require('./queue-worker');
+const { consumeQueue, processItem } = require('./queue-worker');
 const { pushToOutbox, pushWorkerResults, pushDecompositionSummary, pushDiagramCard } = require('./outbox-pusher');
 const messageExtractor = require('./message-extractor');
 const commandRouter = require('./command-router');
@@ -13,6 +13,7 @@ module.exports = {
   runTrend,
   fetchRealTrendItems,
   consumeQueue,
+  processItem,
   pushToOutbox,
   pushWorkerResults,
   pushDecompositionSummary,

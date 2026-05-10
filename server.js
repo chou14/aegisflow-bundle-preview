@@ -240,6 +240,81 @@ function pushBotWorkerArtifacts(workerResult, channelId, platform = 'wechat') {
   }
 }
 
+/** 解析 GitHub URL 为 owner/repo */
+function parseGithubRepo(url) {
+  const parts = String(url || '').replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '').split('/');
+  return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+}
+
+/** URL-safe slug */
+function repoSlug(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[^\w\s.-]/g, '')
+    .trim()
+    .replace(/[\s_.]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** 查 repo-cards 目录是否已有拆解结果 */
+function findCachedDecomposition(githubUrl) {
+  const repo = parseGithubRepo(githubUrl);
+  if (!repo) return null;
+  const slug = repoSlug(repo);
+  if (!slug) return null;
+  const cardsDir = path.join(ROOT, 'knowledge', 'daily-reading', 'repo-cards');
+  if (!fs.existsSync(cardsDir)) return null;
+  try {
+    const files = fs.readdirSync(cardsDir);
+    // 匹配 *-{slug}.md 或 *-{slug}-local.md
+    const match = files.find((f) => f.endsWith(`-${slug}.md`) || f.endsWith(`-${slug}-local.md`));
+    if (match) {
+      const cardPath = path.join(cardsDir, match);
+      const stat = fs.statSync(cardPath);
+      return {
+        repo,
+        cardPath,
+        relativeCardPath: path.relative(ROOT, cardPath),
+        cardName: match,
+        mtime: stat.mtime.toISOString().slice(0, 16)
+      };
+    }
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+/** 检查指定 URL 是否正在被队列 worker 处理中 */
+function isRepoProcessing(githubUrl) {
+  const dateKey = new Date().toISOString().slice(0, 10);
+  // 检查 results 文件
+  const resultsPath = path.join(ROOT, 'runtime', 'botops', 'results', `${dateKey}.jsonl`);
+  if (fs.existsSync(resultsPath)) {
+    try {
+      const lines = fs.readFileSync(resultsPath, 'utf8').trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        const entry = JSON.parse(line);
+        if (entry.url === githubUrl && (entry.status === 'processing' || entry.status === 'delegated')) {
+          return true;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  // 检查 queue 文件中是否有同一 URL 的 pending/queued 项
+  const queuePath = path.join(ROOT, 'runtime', 'botops', 'queue', `${dateKey}.jsonl`);
+  if (fs.existsSync(queuePath)) {
+    try {
+      const lines = fs.readFileSync(queuePath, 'utf8').trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        const entry = JSON.parse(line);
+        if (entry.url === githubUrl && entry.status === 'processing') {
+          return true;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  return false;
+}
+
 async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label, items }) {
   const startedAt = Date.now();
   try {
@@ -254,6 +329,39 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
       // 用户即时消息优先级 high，使用完整模型降级链
       const results = [];
       for (const item of items) {
+        // 查缓存：如果已拆解过，直接复用，不重新调 LLM
+        const cached = item.url && item.routing === 'engineering_decomposition' ? findCachedDecomposition(item.url) : null;
+        if (cached) {
+          pushBotOutbox(platform, channelId, `📋 ${cached.repo} 已有拆解结果（${cached.mtime}），直接复用 → ${cached.relativeCardPath}`);
+          results.push({
+            status: 'cached',
+            id: item.id,
+            routing: item.routing,
+            repo: cached.repo,
+            cardPath: cached.relativeCardPath,
+            cachedAt: cached.mtime,
+            channelId: item.channelId || channelId,
+            platform: item.platform || platform,
+            processedAt: new Date().toISOString()
+          });
+          continue;
+        }
+
+        // 查处理中：同一 URL 正在被 worker 处理，返回兜底消息
+        if (item.url && item.routing === 'engineering_decomposition' && isRepoProcessing(item.url)) {
+          pushBotOutbox(platform, channelId, `⏳ ${parseGithubRepo(item.url) || item.url} 正在拆解中，完成后我会推送结果。`);
+          results.push({
+            status: 'delegated',
+            id: item.id,
+            routing: item.routing,
+            reason: 'already processing',
+            channelId: item.channelId || channelId,
+            platform: item.platform || platform,
+            processedAt: new Date().toISOString()
+          });
+          continue;
+        }
+
         const result = await botopsWorker.processItem({
           id: item.id,
           type: item.type,
@@ -270,6 +378,7 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
         date: dateKey,
         processed: results.length,
         completed: results.filter((r) => r.status === 'completed').length,
+        cached: results.filter((r) => r.status === 'cached').length,
         failed: results.filter((r) => r.status === 'failed').length,
         items: results
       };
