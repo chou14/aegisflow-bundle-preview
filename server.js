@@ -283,10 +283,10 @@ function findCachedDecomposition(githubUrl) {
   return null;
 }
 
-/** 检查指定 URL 是否正在被队列 worker 处理中 */
+/** 检查指定 URL 是否正在被队列 worker 处理中（含排队中、处理中、已委派） */
 function isRepoProcessing(githubUrl) {
   const dateKey = new Date().toISOString().slice(0, 10);
-  // 检查 results 文件
+  // 检查 results 文件：processing / delegated / （已完成的不算处理中）
   const resultsPath = path.join(ROOT, 'runtime', 'botops', 'results', `${dateKey}.jsonl`);
   if (fs.existsSync(resultsPath)) {
     try {
@@ -299,14 +299,14 @@ function isRepoProcessing(githubUrl) {
       }
     } catch (_) { /* ignore */ }
   }
-  // 检查 queue 文件中是否有同一 URL 的 pending/queued 项
+  // 检查 queue 文件中是否有同一 URL 的 queued / pending / processing 项
   const queuePath = path.join(ROOT, 'runtime', 'botops', 'queue', `${dateKey}.jsonl`);
   if (fs.existsSync(queuePath)) {
     try {
       const lines = fs.readFileSync(queuePath, 'utf8').trim().split('\n').filter(Boolean);
       for (const line of lines) {
         const entry = JSON.parse(line);
-        if (entry.url === githubUrl && entry.status === 'processing') {
+        if (entry.url === githubUrl && (entry.status === 'queued' || entry.status === 'pending' || entry.status === 'processing')) {
           return true;
         }
       }
@@ -317,6 +317,8 @@ function isRepoProcessing(githubUrl) {
 
 async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label, items }) {
   const startedAt = Date.now();
+  const botopsResultDir = path.join(ROOT, 'runtime', 'botops', 'results');
+  const botopsResultPath = path.join(botopsResultDir, `${dateKey}.jsonl`);
   try {
     writePersonalOsDiagnostic('botops.async', 'worker-started', {
       traceId, dateKey, channelId, platform, label, hasItems: !!(items && items.length)
@@ -371,7 +373,26 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
           priority: 'high',
           dryRun: false
         });
-        results.push({ ...result, channelId: item.channelId || channelId, platform: item.platform || platform });
+        // 组装完整的 item 结果，确保 url/type 和分解字段可供 pushDecompositionSummary/pushDiagramCard 使用
+        const fullItem = {
+          id: item.id,
+          type: item.type,
+          url: item.url,
+          routing: item.routing,
+          channelId: item.channelId || channelId,
+          platform: item.platform || platform,
+          ...result,
+          cardPath: result.decomposition?.cardPath || result.cardPath || null,
+          analysisMode: result.decomposition?.analysisMode || result.analysisMode || null,
+          componentsDetected: result.decomposition?.componentsDetected ?? result.componentsDetected ?? null,
+          thoughtsDetected: result.decomposition?.thoughtsDetected ?? result.thoughtsDetected ?? null
+        };
+        results.push(fullItem);
+        // 写入 results 文件，使定时调度器的 consumeQueue 可通过 URL 去重跳过已处理项
+        try {
+          fs.mkdirSync(botopsResultDir, { recursive: true });
+          fs.appendFileSync(botopsResultPath, `${JSON.stringify(fullItem)}\n`, 'utf8');
+        } catch (_) { /* 写入 results 文件失败不阻断主路径 */ }
       }
       workerResult = {
         ok: true,
@@ -3645,6 +3666,8 @@ app.post('/api/bot/command', async (req, res) => {
             platform,
             label: '工程拆解',
             items: inboxResult.extractedItems
+          }).catch((err) => {
+            writePersonalOsDiagnostic('botops.repo', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
           });
         });
       }
@@ -3697,6 +3720,8 @@ app.post('/api/bot/command', async (req, res) => {
             platform,
             label: '深度拆解',
             items: inboxResult.extractedItems
+          }).catch((err) => {
+            writePersonalOsDiagnostic('botops.deeprepo', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
           });
         });
       }
