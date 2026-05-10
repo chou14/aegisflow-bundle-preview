@@ -836,7 +836,8 @@ async function runIngest(options = {}) {
     dryRun = false,
     profile = 'repo-analyzer',
     channelId = '',
-    platform = 'wechat'
+    platform = 'wechat',
+    priority = 'low'
   } = options;
 
   const runId = ingestLog('run-started', {
@@ -846,6 +847,7 @@ async function runIngest(options = {}) {
     date,
     dryRun,
     profile,
+    priority,
     llmTimeoutMs: Number.isFinite(LLM_REQUEST_TIMEOUT_MS) ? LLM_REQUEST_TIMEOUT_MS : 90000,
     llmMaxRetries: Number.isFinite(LLM_MAX_RETRIES) ? LLM_MAX_RETRIES : 1,
     strictNoFallback: STRICT_NO_FALLBACK,
@@ -1003,8 +1005,8 @@ async function runIngest(options = {}) {
       };
     }
 
-    // 解析模型降级链
-    const fallbackChain = providerResolver.resolveFallbackChain();
+    // 解析模型降级链（high=用户即时消息全链，low=后台队列降级链）
+    const fallbackChain = providerResolver.resolveFallbackChain(priority);
     if (fallbackChain.length > 0) {
       resultMeta.analysisMode = 'llm';
       resultMeta.modelProfile = fallbackChain.map((e) => e.profileUsed).join(',');
@@ -1408,6 +1410,7 @@ function parseArgs(argv) {
     else if (arg === '--date') options.date = argv[++i];
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--profile') options.profile = argv[++i];
+    else if (arg === '--priority') options.priority = argv[++i];
     else if (arg === '--channel-id') options.channelId = argv[++i];
     else if (arg === '--platform') options.platform = argv[++i];
   }

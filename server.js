@@ -251,6 +251,7 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
     let workerResult;
     if (items && items.length > 0) {
       // inbox/command 主动触发：直接处理已知 items，不跟 scheduler 抢 consumeQueue 锁
+      // 用户即时消息优先级 high，使用完整模型降级链
       const results = [];
       for (const item of items) {
         const result = await botopsWorker.processItem({
@@ -259,7 +260,7 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
           url: item.url,
           text: item.text,
           routing: item.routing,
-          priority: item.priority,
+          priority: 'high',
           dryRun: false
         });
         results.push({ ...result, channelId: item.channelId || channelId, platform: item.platform || platform });

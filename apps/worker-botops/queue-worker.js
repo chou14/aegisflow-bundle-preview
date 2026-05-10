@@ -122,6 +122,8 @@ function runEngineeringDecomposition(item, timeoutMs) {
     if (item.platform) {
       args.push('--platform', item.platform);
     }
+    // 模型优先级：high=用户即时消息全链，low=后台队列降级链
+    args.push('--priority', item.priority || 'low');
 
     const child = spawn(process.execPath, args, {
       cwd: ROOT,

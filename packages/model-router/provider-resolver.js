@@ -322,7 +322,9 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
 }
 
 /** 多模型降级链：按优先级逐个尝试，任一成功即止 */
-const FALLBACK_CHAIN = [
+
+/** 高优先级链（用户即时消息 / inbox 触发） */
+const HIGH_PRIORITY_CHAIN = [
   'deepseek-v4-pro',
   'deepseek-v4-flash',
   'glm-5.1',
@@ -330,24 +332,33 @@ const FALLBACK_CHAIN = [
   'kimi-k2.5'
 ];
 
+/** 低优先级链（后台 scheduler 队列消费）—— 降级模型，避免抢用户消息的算力配额 */
+const LOW_PRIORITY_CHAIN = [
+  'glm-5.1',
+  'deepseek-v4-flash',
+  'glm-5'
+];
+
+/** 向后兼容：FALLBACK_CHAIN 默认走高优先级 */
+const FALLBACK_CHAIN = HIGH_PRIORITY_CHAIN;
+
 /** 降级链中每个模型的默认超时（毫秒），可通过 AEGISFLOW_FALLBACK_TIMEOUT_MS 覆盖 */
 const FALLBACK_DEFAULT_TIMEOUT_MS = Number(process.env.AEGISFLOW_FALLBACK_TIMEOUT_MS || 180000);
 
 /**
  * 解析多模型降级链。
  *
- * 从 FALLBACK_CHAIN 中按顺序解析每个 profile，只保留有 API key 的。
- * 返回数组 [{ provider, profileUsed, timeoutMs }]，调用方按顺序尝试。
- *
+ * @param {'high'|'low'} [priority='high'] - 优先级：high=用户即时消息全链，low=后台队列降级链
  * @returns {Array<{ provider: object, profileUsed: string, timeoutMs: number }>}
  */
-function resolveFallbackChain() {
+function resolveFallbackChain(priority = 'high') {
   const config = loadProviderConfig();
   if (!config) return [];
 
+  const profileNames = priority === 'low' ? LOW_PRIORITY_CHAIN : HIGH_PRIORITY_CHAIN;
   const chain = [];
 
-  for (const profileName of FALLBACK_CHAIN) {
+  for (const profileName of profileNames) {
     const provider = resolveProfile(config, profileName);
     if (!provider || !provider.hasKey) continue;
 
