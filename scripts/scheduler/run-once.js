@@ -158,19 +158,21 @@ function runQueueWorkerPhase(dateKey) {
   const parsed = safeJsonParse(result.stdout, null);
   if (parsed) {
     logLine('INFO', `[queue-worker] 完成: ${parsed.processed} 处理, ${parsed.completed} 成功, ${parsed.failed} 失败`);
-    // 推送到 outbox（如已配置 BOTOPS_OUTBOX_CHANNEL_ID）
-    const channelId = process.env.BOTOPS_OUTBOX_CHANNEL_ID || '';
-    if (channelId && parsed && parsed.ok && parsed.processed > 0) {
-      try {
-        const { pushWorkerResults, pushDecompositionSummary, pushDiagramCard } = require('../../apps/worker-botops/outbox-pusher');
+    try {
+      const { pushWorkerResults, pushDecompositionSummary, pushDiagramCard, recoverOutboxDelivery } = require('../../apps/worker-botops/outbox-pusher');
+      // 推送到 outbox（如已配置 BOTOPS_OUTBOX_CHANNEL_ID）
+      const channelId = process.env.BOTOPS_OUTBOX_CHANNEL_ID || '';
+      if (channelId && parsed && parsed.ok && parsed.processed > 0) {
         pushWorkerResults(parsed, channelId, 'wechat');
         for (const item of (parsed.items || [])) {
           pushDecompositionSummary(item, channelId, 'wechat');
           pushDiagramCard(item, channelId, 'wechat');
         }
         logLine('INFO', '[queue-worker] 结果已推送到 outbox');
-      } catch (_) {}
-    }
+      }
+      const recovered = recoverOutboxDelivery({ date: dateKey, staleMinutes: Number(process.env.BOTOPS_OUTBOX_WATCHDOG_STALE_MINUTES || 5) });
+      logLine('INFO', `[queue-worker] outbox watchdog: fallback=${recovered.fallbackCount}, missingSummary=${recovered.appendedSummaries}`);
+    } catch (_) {}
   }
   return result;
 }

@@ -328,7 +328,7 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
     let workerResult;
     if (items && items.length > 0) {
       // inbox/command 主动触发：直接处理已知 items，不跟 scheduler 抢 consumeQueue 锁
-      // 用户即时消息优先级 high，使用完整模型降级链
+      // 用户即时消息优先级 high，使用快速模型链
       const results = [];
       for (const item of items) {
         // 查缓存：如果已拆解过，直接复用，不重新调 LLM
@@ -371,6 +371,8 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
           text: item.text,
           routing: item.routing,
           priority: 'high',
+          channelId: item.channelId || channelId,
+          platform: item.platform || platform,
           dryRun: false
         });
         // 组装完整的 item 结果，确保 url/type 和分解字段可供 pushDecompositionSummary/pushDiagramCard 使用
@@ -407,7 +409,10 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
       workerResult = await botopsWorker.consumeQueue({
         date: dateKey,
         dryRun: false,
-        maxItems: 1
+        maxItems: 1,
+        focusChannelId: channelId,
+        focusPlatform: platform,
+        onlyFocus: true
       });
     }
 
@@ -416,6 +421,17 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
     } else {
       pushBotOutbox(platform, channelId, `⏳ ${label} 暂未拿到执行权：${workerResult?.reason || 'queue not ready'}。我会继续由定时 worker 接力处理。trace=${traceId}`);
     }
+    const recovered = botopsWorker.recoverOutboxDelivery({
+      date: dateKey,
+      staleMinutes: Number(process.env.BOTOPS_OUTBOX_WATCHDOG_STALE_MINUTES || 5)
+    });
+    writePersonalOsDiagnostic('botops.outbox.watchdog', 'checked', {
+      traceId,
+      dateKey,
+      fallbackCount: recovered.fallbackCount,
+      markedCount: recovered.markedCount,
+      appendedSummaries: recovered.appendedSummaries
+    });
 
     writePersonalOsDiagnostic('botops.async', 'worker-completed', {
       traceId,
@@ -5596,6 +5612,16 @@ server.listen(PORT, () => {
               pushBotWorkerArtifacts({ ...result, items, processed: items.length }, channelId, platform);
             }
           }
+          const recovered = botopsWorker.recoverOutboxDelivery({
+            date: new Date().toISOString().slice(0, 10),
+            staleMinutes: Number(process.env.BOTOPS_OUTBOX_WATCHDOG_STALE_MINUTES || 5)
+          });
+          writePersonalOsDiagnostic('botops.outbox.watchdog', 'checked', {
+            source: 'server-interval',
+            fallbackCount: recovered.fallbackCount,
+            markedCount: recovered.markedCount,
+            appendedSummaries: recovered.appendedSummaries
+          });
         })
         .catch((err) => {
           console.error(`[botops-scheduler] error: ${err.message}`);

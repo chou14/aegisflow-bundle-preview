@@ -12,6 +12,7 @@ const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '../..');
 const OUTBOX_DIR = path.join(ROOT, 'runtime', 'botops', 'outbox');
+const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -23,6 +24,28 @@ function nowIso() {
 
 function todayKey() {
   return nowIso().slice(0, 10);
+}
+
+function readJsonl(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  return fs.readFileSync(filePath, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      try { return JSON.parse(line); } catch (_) { return null; }
+    })
+    .filter(Boolean);
+}
+
+function writeJsonl(filePath, rows) {
+  ensureDir(path.dirname(filePath));
+  fs.writeFileSync(filePath, rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''), 'utf8');
+}
+
+function ageMinutes(entry, nowMs = Date.now()) {
+  const created = Date.parse(entry.createdAt || '');
+  if (Number.isNaN(created)) return 0;
+  return Math.max(0, (nowMs - created) / 60000);
 }
 
 /**
@@ -53,6 +76,7 @@ function pushToOutbox(opts = {}) {
     delivered: false
   };
   if (imageUrl) entry.imageUrl = imageUrl;
+  if (opts.fallbackFor) entry.fallbackFor = String(opts.fallbackFor);
 
   ensureDir(OUTBOX_DIR);
   const outboxPath = path.join(OUTBOX_DIR, `${dateKey}.jsonl`);
@@ -298,11 +322,103 @@ function pushDiagramCard(item, channelId, platform = 'wechat') {
   return entries;
 }
 
+function resultToSummaryItem(result = {}) {
+  const decomposition = result.decomposition || {};
+  return {
+    id: result.id,
+    routing: result.routing,
+    url: result.url,
+    platform: result.platform,
+    channelId: result.channelId,
+    status: result.status,
+    error: result.error || null,
+    cardPath: decomposition.cardPath || null,
+    analysisMode: decomposition.analysisMode || null,
+    componentsDetected: typeof decomposition.componentsDetected === 'number' ? decomposition.componentsDetected : null,
+    thoughtsDetected: typeof decomposition.thoughtsDetected === 'number' ? decomposition.thoughtsDetected : null
+  };
+}
+
+function appendMissingResultSummaries(dateKey) {
+  const resultPath = path.join(RESULT_DIR, `${dateKey}.jsonl`);
+  const outboxPath = path.join(OUTBOX_DIR, `${dateKey}.jsonl`);
+  const results = readJsonl(resultPath);
+  const outbox = readJsonl(outboxPath);
+  let appended = 0;
+
+  for (const result of results) {
+    if (result.status !== 'completed' || !result.channelId || !result.decomposition?.cardPath) continue;
+    const cardPath = result.decomposition.cardPath;
+    const alreadyQueued = outbox.some((msg) => String(msg.text || '').includes(cardPath));
+    if (alreadyQueued) continue;
+
+    const item = resultToSummaryItem(result);
+    if (pushDecompositionSummary(item, result.channelId, result.platform || 'wechat')) appended += 1;
+  }
+
+  return appended;
+}
+
+function fallbackStaleImageMessages(dateKey, staleMinutes) {
+  const outboxPath = path.join(OUTBOX_DIR, `${dateKey}.jsonl`);
+  const messages = readJsonl(outboxPath);
+  if (!messages.length) return { fallbackCount: 0, markedCount: 0 };
+
+  const nowMs = Date.now();
+  const fallbackIds = new Set(messages.map((msg) => msg.fallbackFor).filter(Boolean));
+  let fallbackCount = 0;
+  let markedCount = 0;
+  const fallbackMessages = [];
+  const updated = messages.map((msg) => {
+    if (msg.delivered || !msg.imageUrl || fallbackIds.has(msg.id) || ageMinutes(msg, nowMs) < staleMinutes) return msg;
+
+    fallbackMessages.push({
+      id: crypto.randomUUID(),
+      platform: msg.platform || 'wechat',
+      channelId: msg.channelId,
+      text: [
+        `${msg.text || 'Mermaid 图'} 图片发送失败，先发链接兜底。`,
+        String(msg.imageUrl || '').slice(0, 1500)
+      ].join('\n'),
+      createdAt: nowIso(),
+      delivered: false,
+      fallbackFor: msg.id
+    });
+    fallbackCount += 1;
+    markedCount += 1;
+    return {
+      ...msg,
+      delivered: true,
+      deliveredAt: nowIso(),
+      deliveryFallbackAt: nowIso(),
+      deliveryFallbackReason: 'image_url_stale'
+    };
+  });
+
+  if (markedCount > 0) writeJsonl(outboxPath, updated.concat(fallbackMessages));
+  return { fallbackCount, markedCount };
+}
+
+function recoverOutboxDelivery(options = {}) {
+  const dateKey = options.date || todayKey();
+  const staleMinutes = Number(options.staleMinutes || 5);
+  const appendedSummaries = appendMissingResultSummaries(dateKey);
+  const imageFallbacks = fallbackStaleImageMessages(dateKey, staleMinutes);
+  return {
+    ok: true,
+    date: dateKey,
+    staleMinutes,
+    appendedSummaries,
+    ...imageFallbacks
+  };
+}
+
 module.exports = {
   pushToOutbox,
   pushWorkerResults,
   pushDecompositionSummary,
   pushDiagramCard,
+  recoverOutboxDelivery,
   mermaidImageUrl,
   extractDiagramsFromCard
 };

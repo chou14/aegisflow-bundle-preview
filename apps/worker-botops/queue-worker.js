@@ -36,6 +36,8 @@ const TIMEOUT_PRESETS = {
   engineering_decomposition_deep: Number(process.env.BOTOPS_TIMEOUT_DEEP_MS || 1800000)   // 30 分钟
 };
 const MAX_TIMEOUT_CEILING_MS = Number(process.env.BOTOPS_TIMEOUT_CEILING_MS || 1800000);  // 30 分钟硬上限
+const USER_MODEL_CHAIN = process.env.BOTOPS_USER_MODEL_CHAIN || 'deepseek-v4-flash,glm-5.1,glm-5';
+const BATCH_MODEL_CHAIN = process.env.BOTOPS_BATCH_MODEL_CHAIN || 'glm-5.1,deepseek-v4-flash,glm-5';
 
 function getTimeoutForRouting(routing) {
   const timeoutMs = TIMEOUT_PRESETS[routing] || TIMEOUT_PRESETS.engineering_decomposition;
@@ -44,6 +46,16 @@ function getTimeoutForRouting(routing) {
     return MAX_TIMEOUT_CEILING_MS;
   }
   return timeoutMs;
+}
+
+function isUserInboxItem(item = {}) {
+  return String(item.platform || '').toLowerCase() === 'wechat'
+    && !!String(item.channelId || '').trim()
+    && !String(item.channelId || '').includes('trendshift-daily');
+}
+
+function modelChainForItem(item = {}) {
+  return isUserInboxItem(item) ? USER_MODEL_CHAIN : BATCH_MODEL_CHAIN;
 }
 
 function nowIso() {
@@ -109,7 +121,15 @@ function runEngineeringDecomposition(item, timeoutMs) {
 
     const effectiveTimeout = getTimeoutForRouting(item.routing);
     const usedTimeout = timeoutMs || effectiveTimeout;
-    workerLog('decomposition-start', { itemId: item.id, url, timeoutMs: usedTimeout, routing: item.routing });
+    const modelChain = modelChainForItem(item);
+    workerLog('decomposition-start', {
+      itemId: item.id,
+      url,
+      timeoutMs: usedTimeout,
+      routing: item.routing,
+      priorityLane: isUserInboxItem(item) ? 'user-wechat' : 'batch',
+      modelChain
+    });
 
     const args = [
       path.join(ROOT, 'scripts', 'ingest', 'run-ingest.js'),
@@ -122,12 +142,12 @@ function runEngineeringDecomposition(item, timeoutMs) {
     if (item.platform) {
       args.push('--platform', item.platform);
     }
-    // 模型优先级：high=用户即时消息全链，low=后台队列降级链
-    args.push('--priority', item.priority || 'low');
+    // 模型优先级：high=用户即时消息快速链，low=后台队列批量链
+    args.push('--priority', isUserInboxItem(item) ? 'high' : 'low');
 
     const child = spawn(process.execPath, args, {
       cwd: ROOT,
-      env: { ...process.env },
+      env: { ...process.env, AEGISFLOW_FALLBACK_CHAIN: modelChain },
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -364,6 +384,23 @@ function consumeQueue(options = {}) {
   });
 }
 
+function priorityRank(priority) {
+  return { P0: 0, P1: 1, P2: 2, P3: 3 }[String(priority || '').toUpperCase()] ?? 9;
+}
+
+function createdAtMs(item) {
+  const value = Date.parse(item.createdAt || '');
+  return Number.isNaN(value) ? 0 : value;
+}
+
+function focusScore(item, options = {}) {
+  const focusChannelId = String(options.focusChannelId || '').trim();
+  const focusPlatform = String(options.focusPlatform || '').toLowerCase();
+  if (focusChannelId && item.channelId !== focusChannelId) return 0;
+  if (focusPlatform && String(item.platform || '').toLowerCase() !== focusPlatform) return 0;
+  return focusChannelId || focusPlatform ? 1 : 0;
+}
+
 async function _consumeQueueInner(options = {}) {
   const dateKey = options.date || todayKey();
   const dryRun = options.dryRun === true;
@@ -390,6 +427,7 @@ async function _consumeQueueInner(options = {}) {
   );
 
   const pending = items.filter((item) => {
+    if (options.onlyFocus && focusScore(item, options) === 0) return false;
     if (processedIds.has(item.id)) return false;
     if (item.url && completedUrls.has(item.url)) {
       item.status = 'deduplicated';
@@ -400,6 +438,12 @@ async function _consumeQueueInner(options = {}) {
     if (item.status === 'failed_final') return false;
     if (retryCount >= MAX_RETRIES) return false;
     return item.status === 'queued' || item.status === 'pending' || item.status === 'failed';
+  }).sort((a, b) => {
+    const focusDelta = focusScore(b, options) - focusScore(a, options);
+    if (focusDelta) return focusDelta;
+    const priorityDelta = priorityRank(a.priority) - priorityRank(b.priority);
+    if (priorityDelta) return priorityDelta;
+    return createdAtMs(a) - createdAtMs(b);
   });
 
   workerLog('queue-scan', {
@@ -407,6 +451,9 @@ async function _consumeQueueInner(options = {}) {
     total: items.length,
     pending: pending.length,
     alreadyProcessed: processedIds.size,
+    focusChannelId: options.focusChannelId || '',
+    focusPlatform: options.focusPlatform || '',
+    onlyFocus: options.onlyFocus === true,
     routings: [...new Set(pending.map((i) => i.routing))]
   });
 
@@ -429,7 +476,14 @@ async function _consumeQueueInner(options = {}) {
 
   // ===== Phase 2: 逐项处理（不持有锁，可与其他消费者并行）=====
   for (const item of toProcess) {
-    workerLog('item-processing', { itemId: item.id, type: item.type, routing: item.routing, url: item.url });
+    workerLog('item-processing', {
+      itemId: item.id,
+      type: item.type,
+      routing: item.routing,
+      url: item.url,
+      priorityLane: isUserInboxItem(item) ? 'user-wechat' : 'batch',
+      modelChain: modelChainForItem(item)
+    });
 
     if (dryRun) {
       const dryResult = {
@@ -541,6 +595,9 @@ function parseArgs(argv) {
     if (arg === '--date') options.date = argv[++i];
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--max-items') options.maxItems = Number(argv[++i]);
+    else if (arg === '--focus-channel-id') options.focusChannelId = argv[++i];
+    else if (arg === '--focus-platform') options.focusPlatform = argv[++i];
+    else if (arg === '--only-focus') options.onlyFocus = true;
     else if (arg === '--help') {
       console.log([
         'BotOps Queue Worker — 消费工程拆解队列',
@@ -551,6 +608,9 @@ function parseArgs(argv) {
         '  --date <YYYY-MM-DD>  日期（默认当天）',
         '  --dry-run            不执行实际拆解',
         '  --max-items <N>      最大处理数量（默认 5）',
+        '  --focus-channel-id <id> 优先处理指定会话',
+        '  --focus-platform <name> 优先处理指定平台',
+        '  --only-focus         只消费 focus 命中的条目',
         '  --help               显示帮助'
       ].join('\n'));
       process.exit(0);
@@ -577,6 +637,8 @@ module.exports = {
   processItem,
   runEngineeringDecomposition,
   getTimeoutForRouting,
+  modelChainForItem,
+  isUserInboxItem,
   TIMEOUT_PRESETS,
   MAX_TIMEOUT_CEILING_MS
 };

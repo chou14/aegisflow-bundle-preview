@@ -452,6 +452,31 @@ class PersonalOSBridge(Star):
                             hasImage=bool(image_url),
                         )
                 except Exception as exc:
+                    if image_url and text:
+                        try:
+                            fallback_chain = MessageChain()
+                            fallback_chain.chain = [Plain(f"{text}\n\n图片暂不可达，先发链接兜底：\n{image_url}")]
+                            await plat.send_by_session(session, fallback_chain)
+                            if msg.get("id"):
+                                delivered_ids.append(str(msg["id"]))
+                            self._trace(
+                                "outbox.image_fallback_delivered",
+                                messageId=msg.get("id", ""),
+                                platform=msg_platform,
+                                channelId=channel_id,
+                                error=type(exc).__name__,
+                                message=str(exc)[:200],
+                            )
+                            break
+                        except Exception as fallback_exc:
+                            self._trace(
+                                "outbox.image_fallback.error",
+                                messageId=msg.get("id", ""),
+                                platform=msg_platform,
+                                channelId=channel_id,
+                                error=type(fallback_exc).__name__,
+                                message=str(fallback_exc)[:200],
+                            )
                     self._trace(
                         "outbox.send.error",
                         messageId=msg.get("id", ""),

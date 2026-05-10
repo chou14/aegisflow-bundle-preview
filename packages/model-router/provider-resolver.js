@@ -322,14 +322,11 @@ async function callLLM(provider, systemPrompt, userPrompt, options = {}) {
 }
 
 /** 多模型降级链：按优先级逐个尝试，任一成功即止 */
-
-/** 高优先级链（用户即时消息 / inbox 触发） */
+/** 高优先级链（用户即时消息 / inbox 触发）：先用快模型返回 */
 const HIGH_PRIORITY_CHAIN = [
-  'deepseek-v4-pro',
   'deepseek-v4-flash',
   'glm-5.1',
-  'glm-5',
-  'kimi-k2.5'
+  'glm-5'
 ];
 
 /** 低优先级链（后台 scheduler 队列消费）—— 降级模型，避免抢用户消息的算力配额 */
@@ -351,12 +348,16 @@ const FALLBACK_DEFAULT_TIMEOUT_MS = Number(process.env.AEGISFLOW_FALLBACK_TIMEOU
  * @param {'high'|'low'} [priority='high'] - 优先级：high=用户即时消息全链，low=后台队列降级链
  * @returns {Array<{ provider: object, profileUsed: string, timeoutMs: number }>}
  */
-function resolveFallbackChain(priority = 'high') {
+function resolveFallbackChain(priority = 'high', chainOverride = null) {
   const config = loadProviderConfig();
   if (!config) return [];
 
-  const profileNames = priority === 'low' ? LOW_PRIORITY_CHAIN : HIGH_PRIORITY_CHAIN;
   const chain = [];
+  const defaultNames = priority === 'low' ? LOW_PRIORITY_CHAIN : HIGH_PRIORITY_CHAIN;
+  const profileNames = String(chainOverride || process.env.AEGISFLOW_FALLBACK_CHAIN || defaultNames.join(','))
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
 
   for (const profileName of profileNames) {
     const provider = resolveProfile(config, profileName);
