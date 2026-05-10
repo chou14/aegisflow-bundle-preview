@@ -142,11 +142,13 @@ function runTrendShiftPhase(dateKey) {
 }
 
 function runQueueWorkerPhase(dateKey) {
-  logLine('INFO', `[queue-worker] 开始消费工程拆解队列: ${dateKey}`);
+  const maxItems = String(Number(process.env.BOTOPS_SCHEDULER_QUEUE_MAX_ITEMS || 3));
+  const timeoutMs = Number(process.env.BOTOPS_SCHEDULER_QUEUE_TIMEOUT_MS || 30 * 60 * 1000);
+  logLine('INFO', `[queue-worker] 开始消费工程拆解队列: ${dateKey}, maxItems=${maxItems}, timeoutMs=${timeoutMs}`);
   const result = runScript('apps/worker-botops/queue-worker.js', [
     '--date', dateKey,
-    '--max-items', '5'
-  ]);
+    '--max-items', maxItems
+  ], timeoutMs);
 
   if (!result.ok) {
     logLine('ERROR', `[queue-worker] 队列消费失败: ${result.stderr.slice(0, 400)}`);

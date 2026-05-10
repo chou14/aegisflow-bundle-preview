@@ -238,15 +238,90 @@ class PersonalOSBridge(Star):
             "pending": platform == "wechat",
         }
 
+    def _is_group_event(self, event: Any) -> bool:
+        try:
+            if hasattr(event, "get_message_type"):
+                return "group" in str(event.get_message_type()).lower()
+            msg_type = getattr(getattr(event, "message_obj", None), "type", None)
+            if msg_type:
+                return "group" in str(msg_type).lower()
+            return bool(getattr(event, "group_id", "") or (hasattr(event, "get_group_id") and event.get_group_id()))
+        except Exception:
+            return False
+
+    def _github_links(self, text: str) -> List[str]:
+        return [link for link in _links(text) if GITHUB_RE.match(link)]
+
     def should_process(self, event: Any) -> bool:
         text = _event_text(event)
         if not text or not text.strip():
+            self._trace("message.ignored", reason="empty")
             return False
         is_at_or_wake = bool(getattr(event, "is_at_or_wake_command", False))
-        is_group = bool(getattr(event, "session_id", None))
-        if is_group and not is_at_or_wake:
+        is_group = self._is_group_event(event)
+        github_links = self._github_links(text)
+        if is_group and not is_at_or_wake and not github_links:
+            self._trace("message.ignored", reason="group_no_github_or_wake", channelId=str(getattr(event, "session_id", "") or ""))
             return False
         return True
+
+    def _spool_path(self) -> str:
+        day = time.strftime("%Y-%m-%d")
+        return os.path.join(os.path.dirname(__file__), "runtime", "offline-inbox", f"{day}.jsonl")
+
+    def _append_spool(self, endpoint: str, payload: Dict[str, Any], trace_id: str, route: str, error: Exception):
+        entry = {
+            "id": f"spool_{uuid.uuid4()}",
+            "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "endpoint": endpoint,
+            "payload": payload,
+            "traceId": trace_id,
+            "route": route,
+            "retryCount": 0,
+            "lastError": str(error)[:300],
+        }
+        spool_path = self._spool_path()
+        os.makedirs(os.path.dirname(spool_path), exist_ok=True)
+        with open(spool_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        self._trace("spool.saved", traceId=trace_id, route=route, endpoint=endpoint, error=type(error).__name__)
+
+    async def _drain_spool(self, limit: int = 5):
+        spool_dir = os.path.join(os.path.dirname(__file__), "runtime", "offline-inbox")
+        if not os.path.isdir(spool_dir):
+            return
+        files = sorted([name for name in os.listdir(spool_dir) if name.endswith(".jsonl")])
+        for name in files:
+            path = os.path.join(spool_dir, name)
+            kept = []
+            drained = 0
+            with open(path, "r", encoding="utf-8") as f:
+                rows = [line.strip() for line in f if line.strip()]
+            for line in rows:
+                if drained >= limit:
+                    kept.append(line)
+                    continue
+                entry = None
+                try:
+                    entry = json.loads(line)
+                    await self._apost(entry["endpoint"], entry["payload"])
+                    drained += 1
+                    self._trace("spool.drained", traceId=entry.get("traceId", ""), route=entry.get("route", ""))
+                except Exception as exc:
+                    if entry is None:
+                        self._trace("spool.drain.error", error="invalid_json")
+                        continue
+                    entry["retryCount"] = int(entry.get("retryCount", 0)) + 1
+                    entry["lastError"] = str(exc)[:300]
+                    kept.append(json.dumps(entry, ensure_ascii=False))
+                    self._trace("spool.drain.error", traceId=entry.get("traceId", ""), error=type(exc).__name__, retryCount=entry["retryCount"])
+            if kept:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(kept) + "\n")
+            else:
+                os.remove(path)
+            if drained >= limit:
+                return
 
     def _reply_text(self, result: Dict[str, Any], payload: Dict[str, Any]) -> str:
         """从 Personal OS 结果中提取返回给用户的消息文本。"""
@@ -278,6 +353,7 @@ class PersonalOSBridge(Star):
     async def _outbox_loop(self):
         while True:
             try:
+                await self._drain_spool()
                 await self._poll_outbox()
             except Exception as exc:
                 self._trace("outbox.loop.error", error=type(exc).__name__, message=str(exc)[:200])
@@ -407,36 +483,56 @@ class PersonalOSBridge(Star):
         trace_id = str(uuid.uuid4())
         started = time.monotonic()
         route = "inbox"
+        endpoint = cfg["inbox_endpoint"]
 
         # 有命令 → 走 command 端点
-        if payload["extracted"]["commands"]:
-            route = "command"
-            command = payload["extracted"]["commands"][0]
-            payload = {
-                "raw": command,
-                "text": command,
-                "platform": payload["platform"],
-                "channelId": payload["channelId"],
-                "sender": payload["sender"],
-                "dryRun": cfg["dry_run"],
-                "clientTraceId": trace_id,
-            }
-            result = await self._apost(cfg["command_endpoint"], payload)
-        # 微信/飞书 @bot 且无命令无链接 → 走 chat 端点实时回复
-        elif payload["platform"] == "wechat" and not payload["extracted"]["links"]:
-            route = "chat"
-            chat_payload = {
-                "text": payload["raw"]["text"],
-                "platform": payload["platform"],
-                "sender": payload["sender"],
-                "channelId": payload["channelId"],
-                "clientTraceId": trace_id,
-            }
-            result = await self._apost(cfg["chat_endpoint"], chat_payload)
-        # 其余 → inbox 归档
-        else:
-            payload["clientTraceId"] = trace_id
-            result = await self._apost(cfg["inbox_endpoint"], payload)
+        try:
+            if payload["extracted"]["commands"]:
+                route = "command"
+                endpoint = cfg["command_endpoint"]
+                command = payload["extracted"]["commands"][0]
+                payload = {
+                    "raw": command,
+                    "text": command,
+                    "platform": payload["platform"],
+                    "channelId": payload["channelId"],
+                    "sender": payload["sender"],
+                    "dryRun": cfg["dry_run"],
+                    "clientTraceId": trace_id,
+                }
+                result = await self._apost(endpoint, payload)
+            # 微信/飞书 @bot 且无命令无链接 → 走 chat 端点实时回复
+            elif payload["platform"] == "wechat" and not payload["extracted"]["links"]:
+                route = "chat"
+                endpoint = cfg["chat_endpoint"]
+                payload = {
+                    "text": payload["raw"]["text"],
+                    "platform": payload["platform"],
+                    "sender": payload["sender"],
+                    "channelId": payload["channelId"],
+                    "clientTraceId": trace_id,
+                }
+                result = await self._apost(endpoint, payload)
+            # 其余 → inbox 归档
+            else:
+                payload["clientTraceId"] = trace_id
+                result = await self._apost(endpoint, payload)
+        except Exception as exc:
+            self._append_spool(endpoint, payload, trace_id, route, exc)
+            self._trace(
+                "message.accept.failed",
+                traceId=trace_id,
+                route=route,
+                endpoint=endpoint,
+                platform=payload.get("platform"),
+                channelId=payload.get("channelId"),
+                error=type(exc).__name__,
+                elapsedMs=int((time.monotonic() - started) * 1000),
+            )
+            fallback = "已收到，Personal OS 暂不可达，已进入离线重试队列。"
+            if hasattr(event, "plain_result"):
+                return event.plain_result(fallback)
+            return {"ok": True, "status": "accepted_offline", "hint": fallback, "clientTraceId": trace_id}
 
         self._trace(
             "message.accepted",
