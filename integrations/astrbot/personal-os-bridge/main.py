@@ -368,7 +368,7 @@ class PersonalOSBridge(Star):
             return
 
         try:
-            params = {}
+            params = {"platform": "wechat", "limit": "10"}
             result = await self._aget(cfg["outbox_endpoint"], params)
         except Exception as exc:
             self._trace("outbox.pull.error", error=type(exc).__name__, message=str(exc)[:200])

@@ -3699,6 +3699,11 @@ app.get('/api/bot/outbox', (req, res) => {
     const dateKey = req.query.date || new Date().toISOString().slice(0, 10);
     const outboxPath = path.join(outboxDir, `${dateKey}.jsonl`);
     const since = req.query.since || '';
+    const platforms = String(req.query.platform || '')
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit || 10) || 10));
 
     if (!fs.existsSync(outboxPath)) {
       return res.json({ ok: true, messages: [] });
@@ -3716,11 +3721,14 @@ app.get('/api/bot/outbox', (req, res) => {
 
     const messages = allMessages
       .filter((msg) => !msg.delivered && (!since || msg.createdAt > since))
-      .slice(0, 10);
+      .filter((msg) => !platforms.length || platforms.includes(String(msg.platform || '').toLowerCase()))
+      .slice(0, limit);
 
     writePersonalOsDiagnostic('botops.outbox', 'pulled', requestDiagnostics(req, {
       dateKey,
       since,
+      platforms,
+      limit,
       count: messages.length
     }));
 
