@@ -5,8 +5,8 @@
  * 根据 routing 字段分派到不同的处理流程。
  *
  * 支持的路由类型：
- *   - engineering_decomposition      → /repo 命令，10 分钟超时
- *   - engineering_decomposition_deep → /deeprepo 命令，20 分钟超时
+ *   - engineering_decomposition      → /repo 命令，30 分钟超时（心跳级联）
+ *   - engineering_decomposition_deep → /deeprepo 命令，30 分钟超时（心跳级联）
  *   - trend_collect                  → 调用 TrendShift adapter 采集趋势项目
  *   - 其他                           → 记录日志，暂不处理
  *
@@ -28,14 +28,14 @@ const QUEUE_DIR = path.join(ROOT, 'runtime', 'botops', 'queue');
 const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 const LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'botops');
 
-// 按 routing 类型配置差异化超时：/repo 10 分钟，/deeprepo 20 分钟
-// LLM 5 模型降级链最坏情况 5×180s=900s，10 分钟覆盖 2~3 模型成功的典型路径
+// 按 routing 类型配置差异化超时：/repo 30 分钟，/deeprepo 30 分钟
+// 带心跳机制：子进程 close 立即进入下一项，不等待超时用满
 // 可通过环境变量 BOTOPS_TIMEOUT_REPO_MS / BOTOPS_TIMEOUT_DEEP_MS 覆盖
 const TIMEOUT_PRESETS = {
-  engineering_decomposition: Number(process.env.BOTOPS_TIMEOUT_REPO_MS || 600000),       // 10 分钟
-  engineering_decomposition_deep: Number(process.env.BOTOPS_TIMEOUT_DEEP_MS || 1200000)   // 20 分钟
+  engineering_decomposition: Number(process.env.BOTOPS_TIMEOUT_REPO_MS || 1800000),       // 30 分钟
+  engineering_decomposition_deep: Number(process.env.BOTOPS_TIMEOUT_DEEP_MS || 1800000)   // 30 分钟
 };
-const MAX_TIMEOUT_CEILING_MS = Number(process.env.BOTOPS_TIMEOUT_CEILING_MS || 1200000);  // 20 分钟硬上限
+const MAX_TIMEOUT_CEILING_MS = Number(process.env.BOTOPS_TIMEOUT_CEILING_MS || 1800000);  // 30 分钟硬上限
 
 function getTimeoutForRouting(routing) {
   const timeoutMs = TIMEOUT_PRESETS[routing] || TIMEOUT_PRESETS.engineering_decomposition;
@@ -165,6 +165,23 @@ function runEngineeringDecomposition(item, timeoutMs) {
     let timedOut = false;
     let timer = null;
     const startedAt = Date.now();
+
+    // 心跳：每 60s 记录一次进度，确认子进程存活且 stdin/stdout 在流动
+    let heartbeatInterval = null;
+    if (usedTimeout > 60000) {
+      heartbeatInterval = setInterval(() => {
+        const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+        workerLog('decomposition-heartbeat', {
+          itemId: item.id,
+          url,
+          elapsedSec,
+          timeoutSec: Math.floor(usedTimeout / 1000),
+          stdoutBytes: stdout.length,
+          stderrBytes: stderr.length
+        });
+      }, 60_000);
+    }
+
     if (usedTimeout > 0) {
       timer = setTimeout(() => {
         timedOut = true;
@@ -176,8 +193,13 @@ function runEngineeringDecomposition(item, timeoutMs) {
       }, usedTimeout);
     }
 
-    child.on('close', (code) => {
+    function cleanupTimers() {
       if (timer) clearTimeout(timer);
+      if (heartbeatInterval) clearInterval(heartbeatInterval);
+    }
+
+    child.on('close', (code) => {
+      cleanupTimers();
 
       if (timedOut) {
         const elapsedMs = Date.now() - startedAt;
@@ -216,7 +238,7 @@ function runEngineeringDecomposition(item, timeoutMs) {
     });
 
     child.on('error', (err) => {
-      if (timer) clearTimeout(timer);
+      cleanupTimers();
       workerLog('decomposition-spawn-error', { itemId: item.id, url }, err);
       resolve({ ok: false, result: null, error: `Spawn error: ${err.message}` });
     });
@@ -290,21 +312,54 @@ async function processItem(item) {
  * @returns {Object} 处理摘要
  */
 const MAX_RETRIES = 3;
-let _consuming = false;
+let _scanLock = false;
 
+function acquireScanLock() {
+  if (_scanLock) return false;
+  _scanLock = true;
+  return true;
+}
+
+function releaseScanLock() {
+  _scanLock = false;
+}
+
+/**
+ * 等待扫描锁释放后获取，用于处理完成后回写队列文件。
+ * 扫描阶段和回写阶段都极短（ms 级别），最多等 15s。
+ */
+function waitForScanLock(maxWaitMs = 15000) {
+  return new Promise((resolve) => {
+    if (!_scanLock) { _scanLock = true; resolve(true); return; }
+    const started = Date.now();
+    const check = () => {
+      if (!_scanLock) { _scanLock = true; resolve(true); return; }
+      if (Date.now() - started >= maxWaitMs) { resolve(false); return; }
+      setTimeout(check, 200);
+    };
+    check();
+  });
+}
+
+/**
+ * 消费指定日期的队列。
+ *
+ * @param {Object} options
+ * @param {string} options.date - 日期 YYYY-MM-DD，默认当天
+ * @param {boolean} options.dryRun - 是否 dry-run
+ * @param {number} options.maxItems - 最大处理数量，默认 5
+ * @returns {Object} 处理摘要
+ */
 function consumeQueue(options = {}) {
-  // 互斥锁：防止 scheduler 和手动触发同时消费导致重复
-  if (_consuming) {
-    workerLog('consume-skipped', { reason: 'Another consume in progress' });
+  // 扫描锁：仅在扫描+标记阶段短暂持有，处理阶段释放，允许新项入队
+  if (!acquireScanLock()) {
+    workerLog('consume-skipped', { reason: 'Another consume in scan/write phase' });
     return Promise.resolve({ ok: true, date: options.date || todayKey(), processed: 0, reason: 'Another consume in progress', items: [] });
   }
-  _consuming = true;
-  try {
-    return _consumeQueueInner(options).finally(() => { _consuming = false; });
-  } catch (_) {
-    _consuming = false;
-    throw _;
-  }
+  return _consumeQueueInner(options).finally(() => {
+    // 安全释放：phase 3 可能已释放，重复释放无害
+    releaseScanLock();
+  });
 }
 
 async function _consumeQueueInner(options = {}) {
@@ -321,29 +376,20 @@ async function _consumeQueueInner(options = {}) {
 
   if (!fs.existsSync(queuePath)) {
     workerLog('consume-skipped', { dateKey, reason: 'Queue file not found' });
-    return {
-      ok: true,
-      date: dateKey,
-      processed: 0,
-      reason: 'Queue file not found',
-      items: []
-    };
+    return { ok: true, date: dateKey, processed: 0, reason: 'Queue file not found', items: [] };
   }
 
+  // ===== Phase 1: 扫描 + 标记（持有 _scanLock）=====
   const items = readJsonl(queuePath);
-
-  // 从 results 文件获取已处理条目 ID 和已成功处理的 URL，防止重复处理
   const existingResults = fs.existsSync(resultPath) ? readJsonl(resultPath) : [];
   const processedIds = new Set(existingResults.map((r) => r.id));
   const completedUrls = new Set(
     existingResults.filter((r) => r.status === 'completed' && r.url).map((r) => r.url)
   );
 
-  // 筛出待处理条目：排除已处理、已达重试上限、URL 已成功处理的条目
   const pending = items.filter((item) => {
     if (processedIds.has(item.id)) return false;
     if (item.url && completedUrls.has(item.url)) {
-      // URL 已成功处理，直接标记为去重跳过
       item.status = 'deduplicated';
       item.deduplicatedAt = nowIso();
       return false;
@@ -365,6 +411,21 @@ async function _consumeQueueInner(options = {}) {
   const toProcess = pending.slice(0, maxItems);
   const results = [];
 
+  // 同步写入 processing 标记（持有锁期间），确保其他消费者扫描时能看到
+  if (!dryRun) {
+    for (const item of toProcess) {
+      appendJsonl(resultPath, {
+        id: item.id,
+        status: 'processing',
+        startedAt: nowIso()
+      });
+    }
+  }
+
+  // 释放扫描锁 —— 其他消费者现在可以扫描新入队项
+  releaseScanLock();
+
+  // ===== Phase 2: 逐项处理（不持有锁，可与其他消费者并行）=====
   for (const item of toProcess) {
     workerLog('item-processing', { itemId: item.id, type: item.type, routing: item.routing, url: item.url });
 
@@ -384,13 +445,6 @@ async function _consumeQueueInner(options = {}) {
       continue;
     }
 
-    // 标记处理中
-    appendJsonl(resultPath, {
-      id: item.id,
-      status: 'processing',
-      startedAt: nowIso()
-    });
-
     const processResult = await processItem(item);
     const finalResult = {
       id: item.id,
@@ -406,31 +460,44 @@ async function _consumeQueueInner(options = {}) {
     appendJsonl(resultPath, finalResult);
   }
 
-  // 将处理结果写回队列文件，更新条目状态和重试计数
-  for (const item of items) {
-    const resultItem = results.find((r) => r.id === item.id);
-    if (!resultItem) continue;
-
-    if (resultItem.status === 'failed') {
-      item.retryCount = (item.retryCount || 0) + 1;
-      item.lastRetryAt = nowIso();
-      item.lastError = resultItem.error || null;
-      if (item.retryCount >= MAX_RETRIES) {
-        item.status = 'failed_final';
-        workerLog('item-max-retries', { itemId: item.id, retryCount: item.retryCount, url: item.url });
-      } else {
-        item.status = 'failed';
-      }
-    } else {
-      item.status = resultItem.status;
-    }
+  // ===== Phase 3: 回写队列文件状态（重新获取扫描锁）=====
+  const writeLocked = await waitForScanLock(15000);
+  if (!writeLocked) {
+    workerLog('consume-writeback-lock-failed', { dateKey, itemCount: results.length });
   }
+  try {
+    // 重新读取队列文件（Phase 2 期间可能有新项入队）
+    const freshItems = fs.existsSync(queuePath) ? readJsonl(queuePath) : [];
+    const resultMap = new Map(results.map((r) => [r.id, r]));
 
-  // 原子写入：先写临时文件再 rename
-  const tmpPath = queuePath + '.tmp';
-  const updatedLines = items.map((item) => JSON.stringify(item)).join('\n') + (items.length ? '\n' : '');
-  fs.writeFileSync(tmpPath, updatedLines, 'utf8');
-  fs.renameSync(tmpPath, queuePath);
+    for (const item of freshItems) {
+      const resultItem = resultMap.get(item.id);
+      if (!resultItem) continue;
+
+      if (resultItem.status === 'failed') {
+        item.retryCount = (item.retryCount || 0) + 1;
+        item.lastRetryAt = nowIso();
+        item.lastError = resultItem.error || null;
+        if (item.retryCount >= MAX_RETRIES) {
+          item.status = 'failed_final';
+          workerLog('item-max-retries', { itemId: item.id, retryCount: item.retryCount, url: item.url });
+        } else {
+          item.status = 'failed';
+        }
+      } else {
+        item.status = resultItem.status;
+      }
+    }
+
+    // 原子写入：先写临时文件再 rename
+    const tmpPath = queuePath + '.tmp.' + crypto.randomUUID().slice(0, 8);
+    const updatedLines = freshItems.map((item) => JSON.stringify(item)).join('\n') + (freshItems.length ? '\n' : '');
+    fs.writeFileSync(tmpPath, updatedLines, 'utf8');
+    fs.renameSync(tmpPath, queuePath);
+    workerLog('queue-writeback-done', { dateKey, totalItems: freshItems.length, updatedItems: results.length });
+  } finally {
+    if (writeLocked) releaseScanLock();
+  }
 
   const summary = {
     ok: true,
