@@ -150,6 +150,9 @@ class PersonalOSBridge(Star):
                 pass
         if not isinstance(personal_os, dict):
             personal_os = {}
+        outbox_platforms = personal_os.get("outbox_platforms", ["wechat"])
+        if not isinstance(outbox_platforms, list) or not outbox_platforms:
+            outbox_platforms = ["wechat"]
         return {
             "base_url": personal_os.get("base_url", "http://127.0.0.1:4338").rstrip("/"),
             "inbox_endpoint": personal_os.get("inbox_endpoint", "/api/bot/inbox"),
@@ -160,6 +163,7 @@ class PersonalOSBridge(Star):
             "api_token": _env(personal_os.get("api_token", "")),
             "dry_run": personal_os.get("dry_run", False),
             "http_timeout": float(personal_os.get("http_timeout", 8)),
+            "outbox_platforms": outbox_platforms,
         }
 
     def _trace(self, event: str, **details):
@@ -361,29 +365,18 @@ class PersonalOSBridge(Star):
             await asyncio.sleep(10)
 
     async def _poll_outbox(self):
-        """轮询 Personal OS outbox，将未递送消息推送到微信/飞书。"""
+        """轮询 Personal OS outbox，将未递送消息推送到配置的平台。"""
         cfg = self._personal_os()
         if cfg.get("dry_run", True):
             return
         if not hasattr(self.context, 'platform_manager'):
             return
 
-        try:
-            params = {"platform": "wechat", "limit": "10"}
-            result = await self._aget(cfg["outbox_endpoint"], params)
-        except Exception as exc:
-            self._trace("outbox.pull.error", error=type(exc).__name__, message=str(exc)[:200])
-            return
-
-        if not result.get("ok") or not result.get("messages"):
-            return
-
-        messages = result["messages"]
-        latest_ts = self._last_outbox_poll
         platform_insts = self.context.platform_manager.get_insts()
         if not platform_insts:
-            self._trace("outbox.no_platform_instances", messageCount=len(messages))
+            self._trace("outbox.no_platform_instances")
             return
+
         available_platforms = []
         for plat in platform_insts:
             try:
@@ -391,121 +384,137 @@ class PersonalOSBridge(Star):
             except Exception:
                 continue
 
-        delivered_ids = []
-        for msg in messages:
-            msg_platform = str(msg.get("platform", "")).lower()
-            channel_id = str(msg.get("channelId", "") or msg.get("channel_id", ""))
-            text = str(msg.get("text", "") or msg.get("hint", "") or "")
-            image_url = str(msg.get("imageUrl", "") or "")
-            if (not text and not image_url) or not channel_id:
+        for outbox_platform in cfg.get("outbox_platforms", ["wechat"]):
+            try:
+                params = {"platform": outbox_platform, "limit": "10"}
+                result = await self._aget(cfg["outbox_endpoint"], params)
+            except Exception as exc:
+                self._trace("outbox.pull.error", platform=outbox_platform, error=type(exc).__name__, message=str(exc)[:200])
                 continue
-            if msg.get("createdAt"):
-                if not latest_ts or msg["createdAt"] > latest_ts:
-                    latest_ts = msg["createdAt"]
 
-            # 查找匹配的平台实例
-            matched_platform = False
-            for plat in platform_insts:
-                try:
-                    plat_meta_name = str(plat.meta().name or "")
-                    plat_name = plat_meta_name.lower()
-                except Exception:
+            if not result.get("ok") or not result.get("messages"):
+                continue
+
+            messages = result["messages"]
+            latest_ts = self._last_outbox_poll
+            delivered_ids = []
+
+            for msg in messages:
+                msg_platform = str(msg.get("platform", "")).lower()
+                channel_id = str(msg.get("channelId", "") or msg.get("channel_id", ""))
+                text = str(msg.get("text", "") or msg.get("hint", "") or "")
+                image_url = str(msg.get("imageUrl", "") or "")
+                if (not text and not image_url) or not channel_id:
                     continue
-                # 匹配 wechat / weixin_oc
-                if msg_platform in ("wechat", "weixin") and "weixin" in plat_name:
-                    matched_platform = True
-                elif msg_platform not in plat_name and plat_name not in msg_platform:
-                    continue
-                else:
-                    matched_platform = True
-                try:
-                    from astrbot.api.event import MessageChain
-                    from astrbot.api.message_components import Image, Plain
-                    from astrbot.core.platform.astr_message_event import MessageSesion
-                    from astrbot.api.platform import MessageType
-                    session = MessageSesion(
-                        session_id=channel_id,
-                        message_type=MessageType.FRIEND_MESSAGE,
-                        platform_name=plat_meta_name,
-                    )
-                    chain = MessageChain()
-                    components = []
-                    tmp_path = None
-                    if text:
-                        components.append(Plain(text))
-                    if image_url:
-                        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".png")
-                        os.close(tmp_fd)
-                        urllib.request.urlretrieve(image_url, tmp_path)
-                        components.append(Image(file=tmp_path))
-                    if components:
-                        chain.chain = components
-                        await plat.send_by_session(session, chain)
-                        if msg.get("id"):
-                            delivered_ids.append(str(msg["id"]))
-                        self._trace(
-                            "outbox.delivered",
-                            messageId=msg.get("id", ""),
-                            platform=msg_platform,
-                            channelId=channel_id,
-                            textChars=len(text),
-                            hasImage=bool(image_url),
+                if msg.get("createdAt"):
+                    if not latest_ts or msg["createdAt"] > latest_ts:
+                        latest_ts = msg["createdAt"]
+
+                # 查找匹配的平台实例
+                matched_platform = False
+                for plat in platform_insts:
+                    try:
+                        plat_meta_name = str(plat.meta().name or "")
+                        plat_name = plat_meta_name.lower()
+                    except Exception:
+                        continue
+                    # 匹配 wechat / weixin_oc / telegram
+                    if msg_platform in ("wechat", "weixin") and "weixin" in plat_name:
+                        matched_platform = True
+                    elif msg_platform == "telegram" and "telegram" in plat_name:
+                        matched_platform = True
+                    elif msg_platform not in plat_name and plat_name not in msg_platform:
+                        continue
+                    else:
+                        matched_platform = True
+                    try:
+                        from astrbot.api.event import MessageChain
+                        from astrbot.api.message_components import Image, Plain
+                        from astrbot.core.platform.astr_message_event import MessageSesion
+                        from astrbot.api.platform import MessageType
+                        session = MessageSesion(
+                            session_id=channel_id,
+                            message_type=MessageType.FRIEND_MESSAGE,
+                            platform_name=plat_meta_name,
                         )
-                except Exception as exc:
-                    if image_url and text:
-                        try:
-                            fallback_chain = MessageChain()
-                            fallback_chain.chain = [Plain(f"{text}\n\n图片暂不可达，先发链接兜底：\n{image_url}")]
-                            await plat.send_by_session(session, fallback_chain)
+                        chain = MessageChain()
+                        components = []
+                        tmp_path = None
+                        if text:
+                            components.append(Plain(text))
+                        if image_url:
+                            tmp_fd, tmp_path = tempfile.mkstemp(suffix=".png")
+                            os.close(tmp_fd)
+                            urllib.request.urlretrieve(image_url, tmp_path)
+                            components.append(Image(file=tmp_path))
+                        if components:
+                            chain.chain = components
+                            await plat.send_by_session(session, chain)
                             if msg.get("id"):
                                 delivered_ids.append(str(msg["id"]))
                             self._trace(
-                                "outbox.image_fallback_delivered",
+                                "outbox.delivered",
                                 messageId=msg.get("id", ""),
                                 platform=msg_platform,
                                 channelId=channel_id,
-                                error=type(exc).__name__,
-                                message=str(exc)[:200],
+                                textChars=len(text),
+                                hasImage=bool(image_url),
                             )
-                            break
-                        except Exception as fallback_exc:
-                            self._trace(
-                                "outbox.image_fallback.error",
-                                messageId=msg.get("id", ""),
-                                platform=msg_platform,
-                                channelId=channel_id,
-                                error=type(fallback_exc).__name__,
-                                message=str(fallback_exc)[:200],
-                            )
+                    except Exception as exc:
+                        if image_url and text:
+                            try:
+                                fallback_chain = MessageChain()
+                                fallback_chain.chain = [Plain(f"{text}\n\n图片暂不可达，先发链接兜底：\n{image_url}")]
+                                await plat.send_by_session(session, fallback_chain)
+                                if msg.get("id"):
+                                    delivered_ids.append(str(msg["id"]))
+                                self._trace(
+                                    "outbox.image_fallback_delivered",
+                                    messageId=msg.get("id", ""),
+                                    platform=msg_platform,
+                                    channelId=channel_id,
+                                    error=type(exc).__name__,
+                                    message=str(exc)[:200],
+                                )
+                                break
+                            except Exception as fallback_exc:
+                                self._trace(
+                                    "outbox.image_fallback.error",
+                                    messageId=msg.get("id", ""),
+                                    platform=msg_platform,
+                                    channelId=channel_id,
+                                    error=type(fallback_exc).__name__,
+                                    message=str(fallback_exc)[:200],
+                                )
+                        self._trace(
+                            "outbox.send.error",
+                            messageId=msg.get("id", ""),
+                            platform=msg_platform,
+                            channelId=channel_id,
+                            error=type(exc).__name__,
+                            message=str(exc)[:200],
+                        )
+                        continue
+                    finally:
+                        if tmp_path and os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+                    break
+                if not matched_platform:
                     self._trace(
-                        "outbox.send.error",
+                        "outbox.no_matching_platform",
                         messageId=msg.get("id", ""),
                         platform=msg_platform,
                         channelId=channel_id,
-                        error=type(exc).__name__,
-                        message=str(exc)[:200],
+                        availablePlatforms=available_platforms,
                     )
-                    continue
-                finally:
-                    if tmp_path and os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-                break
-            if not matched_platform:
-                self._trace(
-                    "outbox.no_matching_platform",
-                    messageId=msg.get("id", ""),
-                    platform=msg_platform,
-                    channelId=channel_id,
-                    availablePlatforms=available_platforms,
-                )
 
-        if latest_ts:
-            self._last_outbox_poll = latest_ts
-        if delivered_ids:
-            try:
-                await self._apost(cfg["delivered_endpoint"], {"messageIds": delivered_ids})
-            except Exception as exc:
-                self._trace("outbox.ack.error", count=len(delivered_ids), error=type(exc).__name__, message=str(exc)[:200])
+            if latest_ts:
+                self._last_outbox_poll = latest_ts
+            if delivered_ids:
+                try:
+                    await self._apost(cfg["delivered_endpoint"], {"messageIds": delivered_ids})
+                except Exception as exc:
+                    self._trace("outbox.ack.error", count=len(delivered_ids), error=type(exc).__name__, message=str(exc)[:200])
 
     @filter.event_message_type(EventMessageType.ALL)
     async def on_message(self, event: Any):

@@ -8,6 +8,10 @@ personal_os:
   api_token: "${AEGISFLOW_BOT_TOKEN}"
   dry_run: false
   http_timeout: 8
+  outbox_platforms:
+    - wechat
+    - feishu
+    - telegram
 
 platforms:
   feishu:
