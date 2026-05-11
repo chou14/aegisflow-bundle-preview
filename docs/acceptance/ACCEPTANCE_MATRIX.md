@@ -12,7 +12,7 @@ This matrix separates deterministic MVP checks from planned external service che
 | P1.4 | 调度器闭环可执行 | `POST /api/personal-os/scheduler/run-once` | 返回 `ok=true`，日志写入 `runtime/logs/scheduler/` |
 | P1.5 | 学习目标列表 API | `GET /api/personal-os/learning/summary` | 返回 targets 数组，含 mastery/curriculumDag/lessonCount |
 | P1.6 | 知识库最近页面 API | `GET /api/personal-os/knowledge/recent` | 返回 pages 数组，含 title/path/updatedAt/mermaid |
-| P1.7 | Daily Reading 卡片读取与删除权限 | `bash scripts/acceptance/verify_personal_os_dashboard.sh` | `/api/personal-os/daily-reading` 返回 `canDeleteCards=true`，删除 API 只允许 `knowledge/daily-reading` 下 Markdown 且保护 README |
+| P1.7 | Daily Reading 卡片读取、删除与单卡片预览 | `bash scripts/acceptance/verify_personal_os_dashboard.sh`; `bash scripts/acceptance/verify_markdown_preview.sh` | `/api/personal-os/daily-reading` 返回 `canDeleteCards=true`，删除 API 只允许 `knowledge/daily-reading` 下 Markdown 且保护 README；`/personal-os/card?path=...` 可打开单张卡片，正文支持源码/Markdown 预览一键切换 |
 | P1.8 | GLM-5.1 客服诊断 Agent | `bash scripts/acceptance/verify_personal_os_dashboard.sh` | `/personal-os/support-agent` 可访问，`/api/personal-os/diagnostics` 返回 docs/files/logs/acceptance 摘要，前端接入 `support-agent/chat` |
 
 ## B. Personal OS Phase 1 — URL Ingest
@@ -60,7 +60,7 @@ This matrix separates deterministic MVP checks from planned external service che
 | B0.8 | Feishu CLI Sidecar | `bash scripts/acceptance/verify_feishu_cli_sidecar.sh` | wrapper 脚本存在、可执行、强制 allowlist，dry-run 写入 `runtime/context/feishu-cli/` |
 | B0.9 | TrendShift 真实适配器 | `bash scripts/acceptance/verify_botops_queue_worker.sh` | `apps/worker-botops/trendshift-adapter.js` 可加载，`fetchTrendingRepos` 可解析 trendshift.io 首页，调度器给后续工程拆解队列预留真实超时窗口 |
 | B0.10 | BotOps 工程拆解队列 | 同上 | `apps/worker-botops/queue-worker.js` 可加载，dry-run 模式正常，`consumeQueue` 返回正确摘要 |
-| B0.11 | Outbox 轮询推送 | 同上 | `apps/worker-botops/outbox-pusher.js` 可加载、写入 JSONL，AstrBot 插件含 `_poll_outbox` 方法，可按配置轮询 `wechat/feishu/telegram`，`PlatformMetadata(name='telegram', ...)` 不会被原样写入 outbox，消息发送成功后再调用 `/api/bot/outbox/delivered` 确认；watchdog 会补发已完成但未入 outbox 的摘要 |
+| B0.11 | Outbox 轮询推送 | 同上 | `apps/worker-botops/outbox-pusher.js` 可加载、写入 JSONL，AstrBot 插件含 `_poll_outbox` 方法，可按配置轮询 `wechat/feishu/telegram`，`PlatformMetadata(name='telegram', ...)` 不会被原样写入 outbox，消息发送成功后再调用 `/api/bot/outbox/delivered` 确认；watchdog 会补发已完成但未入 outbox 的摘要；completed/cached 工程拆解摘要会携带公开卡片链接 |
 | B0.12 | Mermaid DAG 图片推送 | 同上 | `pushDiagramCard` 从 card 提取 Mermaid 块、编码为 mermaid.ink PNG URL、写入 outbox `imageUrl` 字段；AstrBot `_poll_outbox` 支持 `Image` 组件下发，图片发送失败降级为文本链接 |
 
 ## D. Engineering Components Knowledge Base

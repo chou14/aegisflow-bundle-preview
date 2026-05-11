@@ -17,6 +17,7 @@ function yesNo(value) {
 
 function routeName() {
   const route = window.location.pathname;
+  if (route.includes('/personal-os/card')) return 'daily-card';
   if (route.endsWith('/daily-reading')) return 'daily-reading';
   if (route.endsWith('/knowledge')) return 'knowledge';
   if (route.endsWith('/learning')) return 'learning';
@@ -65,6 +66,10 @@ const ingestTraceState = {
   traceId: '',
   pollTimer: null,
   lastData: null
+};
+
+const cardRouteState = {
+  openedPath: ''
 };
 
 function createIngestTraceId() {
@@ -178,13 +183,42 @@ async function showDailyCard(cardPath) {
             ${blocks.map((_, index) => `<div class="mermaid-render-container pos-diagram-box" id="pos-card-diagram-${index}">渲染中…</div>`).join('')}
           </div>
         ` : ''}
-        <div class="dock-title">正文</div>
-        <pre class="pos-card-markdown">${posEscape(card.content || card.excerpt || '')}</pre>
+        <div class="dock-title-row">
+          <div class="dock-title">正文</div>
+          <div class="preview-toolbar" role="group" aria-label="Markdown 显示模式">
+            <button class="ghost-btn compact-btn active" type="button" data-action="card-markdown-source">源码</button>
+            <button class="ghost-btn compact-btn" type="button" data-action="card-markdown-preview">预览</button>
+          </div>
+        </div>
+        <pre class="pos-card-markdown markdown-source" data-card-source>${posEscape(card.content || card.excerpt || '')}</pre>
+        <div class="markdown-preview" data-card-preview style="display:none;"></div>
       </div>
     </div>
   `;
   document.body.appendChild(overlay);
   await renderMermaidBlocks(blocks, 'pos-card-diagram');
+}
+
+function setCardMarkdownMode(overlay, mode) {
+  const source = overlay.querySelector('[data-card-source]');
+  const preview = overlay.querySelector('[data-card-preview]');
+  if (!source || !preview) return;
+  const showPreview = mode === 'preview';
+  source.style.display = showPreview ? 'none' : '';
+  preview.style.display = showPreview ? '' : 'none';
+  overlay.querySelectorAll('[data-action="card-markdown-source"], [data-action="card-markdown-preview"]').forEach((button) => {
+    const isActive = (showPreview && button.getAttribute('data-action') === 'card-markdown-preview')
+      || (!showPreview && button.getAttribute('data-action') === 'card-markdown-source');
+    button.classList.toggle('active', isActive);
+  });
+  if (showPreview && !preview.dataset.rendered) {
+    if (window.AegisFlowMarkdown?.render) {
+      window.AegisFlowMarkdown.render(preview, source.textContent || '');
+      preview.dataset.rendered = '1';
+    } else {
+      preview.textContent = source.textContent || '';
+    }
+  }
 }
 
 async function deleteDailyCard(cardPath, title, sourceButton) {
@@ -717,7 +751,8 @@ const ROUTE_PANEL_MAP = {
   'botops-errors': ['botops-panel', 'botops-errors-panel'],
   'botops-channels': ['botops-panel', 'botops-channels-panel'],
   'support-agent': ['daily-reading-panel', 'components-panel', 'feishu-panel', 'scheduler-panel'],
-  visualization: ['visualization-panel', 'daily-reading-panel']
+  visualization: ['visualization-panel', 'daily-reading-panel'],
+  'daily-card': ['daily-reading-panel']
 };
 
 function configureVisiblePanels(route) {
@@ -768,6 +803,13 @@ async function refreshDashboard() {
     }
     if (route.startsWith('botops')) {
       await renderBotOpsRoute(route);
+    }
+    if (route === 'daily-card') {
+      const cardPath = new URLSearchParams(window.location.search).get('path') || '';
+      if (cardPath && cardRouteState.openedPath !== cardPath) {
+        cardRouteState.openedPath = cardPath;
+        await showDailyCard(cardPath);
+      }
     }
 
     posQs('pos-run-status').textContent = `${route === 'overview' ? '总览' : route} · 最新刷新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
@@ -1232,6 +1274,11 @@ document.addEventListener('click', async (event) => {
     } finally {
       actionNode.disabled = false;
     }
+    return;
+  }
+  if (action === 'card-markdown-source' || action === 'card-markdown-preview') {
+    const modal = actionNode.closest('.pos-modal-overlay');
+    if (modal) setCardMarkdownMode(modal, action === 'card-markdown-preview' ? 'preview' : 'source');
     return;
   }
   if (action === 'delete-daily-card') {

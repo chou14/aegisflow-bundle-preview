@@ -14,6 +14,15 @@ const ROOT = path.resolve(__dirname, '../..');
 const OUTBOX_DIR = path.join(ROOT, 'runtime', 'botops', 'outbox');
 const RESULT_DIR = path.join(ROOT, 'runtime', 'botops', 'results');
 
+function botopsShareLog(event, details = {}) {
+  const line = {
+    at: nowIso(),
+    event,
+    ...details
+  };
+  console.error(`[botops.share] ${JSON.stringify(line)}`);
+}
+
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
 }
@@ -24,6 +33,22 @@ function nowIso() {
 
 function todayKey() {
   return nowIso().slice(0, 10);
+}
+
+function publicBaseUrl() {
+  const explicit = String(process.env.AEGISFLOW_PUBLIC_BASE_URL || '').trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const appDomain = String(process.env.APP_DOMAIN || '').trim();
+  if (appDomain && !appDomain.includes('your-')) return `https://${appDomain}`.replace(/\/+$/, '');
+  const baseUrl = String(process.env.BASE_URL || '').trim();
+  if (baseUrl && !baseUrl.includes('your-domain')) return baseUrl.replace(/\/+$/, '');
+  return '';
+}
+
+function cardPublicUrl(cardPath) {
+  const base = publicBaseUrl();
+  if (!base || !cardPath) return '';
+  return `${base}/personal-os/card?path=${encodeURIComponent(cardPath)}`;
 }
 
 function readJsonl(filePath) {
@@ -81,6 +106,13 @@ function pushToOutbox(opts = {}) {
   ensureDir(OUTBOX_DIR);
   const outboxPath = path.join(OUTBOX_DIR, `${dateKey}.jsonl`);
   fs.appendFileSync(outboxPath, `${JSON.stringify(entry)}\n`);
+  botopsShareLog('outbox.enqueued', {
+    platform,
+    channelId,
+    messageId: entry.id,
+    hasImage: Boolean(imageUrl),
+    textChars: text.length
+  });
 
   return entry;
 }
@@ -135,17 +167,19 @@ function pushWorkerResults(workerSummary, channelId, platform = 'wechat') {
 function pushDecompositionSummary(item, channelId, platform = 'wechat') {
   if (!item || !channelId) return null;
   if (item.routing !== 'engineering_decomposition' && item.routing !== 'engineering_decomposition_deep') return null;
-  if (item.status !== 'completed') return null;
+  if (item.status !== 'completed' && item.status !== 'cached') return null;
 
-  const repoName = (item.url || '')
+  const repoName = (item.url || item.repo || '')
     .replace(/^https:\/\/github\.com\//, '')
     .replace(/\/$/, '');
   if (!repoName) return null;
 
   const deepLabel = item.routing === 'engineering_decomposition_deep' ? '（深度）' : '';
-  const analysisLabel = item.analysisMode === 'llm' ? `LLM 拆解${deepLabel}` : `模板拆解${deepLabel}`;
+  const cacheLabel = item.status === 'cached' ? '缓存复用' : '';
+  const analysisLabel = cacheLabel || (item.analysisMode === 'llm' ? `LLM 拆解${deepLabel}` : `模板拆解${deepLabel}`);
   const compCount = item.componentsDetected != null ? item.componentsDetected : '?';
   const thoughtCount = item.thoughtsDetected != null ? item.thoughtsDetected : '?';
+  const shareUrl = cardPublicUrl(item.cardPath);
 
   // 读取 card 文件提取一句话判断
   let oneLiner = '';
@@ -185,9 +219,20 @@ function pushDecompositionSummary(item, channelId, platform = 'wechat') {
   if (item.cardPath) {
     lines.push(`📄 ${item.cardPath}`);
   }
+  if (shareUrl) {
+    lines.push(`打开卡片：${shareUrl}`);
+  }
   if (item.error) {
     lines.push(`⚠️ ${item.error.slice(0, 200)}`);
   }
+  botopsShareLog('card.link.generated', {
+    platform,
+    channelId,
+    repo: repoName,
+    status: item.status,
+    cardPath: item.cardPath || '',
+    hasPublicUrl: Boolean(shareUrl)
+  });
 
   return pushToOutbox({
     platform,
@@ -359,6 +404,15 @@ function appendMissingResultSummaries(dateKey) {
   return appended;
 }
 
+function pushCachedDecomposition(item, channelId, platform = 'wechat') {
+  return pushDecompositionSummary({
+    ...item,
+    status: 'cached',
+    routing: item.routing || 'engineering_decomposition',
+    cardPath: item.cardPath || item.relativeCardPath || ''
+  }, channelId, platform);
+}
+
 function fallbackStaleImageMessages(dateKey, staleMinutes) {
   const outboxPath = path.join(OUTBOX_DIR, `${dateKey}.jsonl`);
   const messages = readJsonl(outboxPath);
@@ -417,6 +471,7 @@ module.exports = {
   pushToOutbox,
   pushWorkerResults,
   pushDecompositionSummary,
+  pushCachedDecomposition,
   pushDiagramCard,
   recoverOutboxDelivery,
   mermaidImageUrl,

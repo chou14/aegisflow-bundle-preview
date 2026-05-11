@@ -56,6 +56,21 @@ else
   FAIL=1
 fi
 
+JS="${PROJECT_ROOT}/public/personal-os.js"
+SERVER="${PROJECT_ROOT}/server.js"
+if grep -q 'card-markdown-preview' "${JS}" && grep -q 'AegisFlowMarkdown.render' "${JS}"; then
+  echo "  ✓ Daily Card 正文支持一键 Markdown 预览"
+else
+  echo "  ✗ Daily Card 缺少 Markdown 预览切换"
+  FAIL=1
+fi
+if grep -q '/personal-os/card' "${SERVER}" && grep -q 'daily-card' "${JS}"; then
+  echo "  ✓ /personal-os/card 可打开单张卡片"
+else
+  echo "  ✗ /personal-os/card 单卡片路由缺失"
+  FAIL=1
+fi
+
 # 验证 dark mode CSS 变量
 if grep -q 'data-theme="dark"' "${PROJECT_ROOT}/public/css/themes.css"; then
   echo "  ✓ themes.css 含 data-theme=dark 变量"

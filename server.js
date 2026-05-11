@@ -347,18 +347,27 @@ async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, la
         // 查缓存：如果已拆解过，直接复用，不重新调 LLM
         const cached = item.url && item.routing === 'engineering_decomposition' ? findCachedDecomposition(item.url) : null;
         if (cached) {
-          pushBotOutbox(platform, channelId, `📋 ${cached.repo} 已有拆解结果（${cached.mtime}），直接复用 → ${cached.relativeCardPath}`);
-          results.push({
+          const cachedResult = {
             status: 'cached',
             id: item.id,
             routing: item.routing,
+            url: item.url,
             repo: cached.repo,
             cardPath: cached.relativeCardPath,
             cachedAt: cached.mtime,
             channelId: item.channelId || channelId,
             platform: item.platform || platform,
             processedAt: new Date().toISOString()
+          };
+          botopsWorker.pushCachedDecomposition(cachedResult, cachedResult.channelId, cachedResult.platform);
+          writePersonalOsDiagnostic('botops.share', 'cached-card-shared', {
+            traceId,
+            repo: cached.repo,
+            cardPath: cached.relativeCardPath,
+            platform: cachedResult.platform,
+            channelId: cachedResult.channelId
           });
+          results.push(cachedResult);
           continue;
         }
 
@@ -5887,6 +5896,7 @@ app.get([
   '/personal-os/botops/errors',
   '/personal-os/botops/channels',
   '/personal-os/support-agent',
+  '/personal-os/card',
   '/personal-os/visualization',
   '/personal-os/visualization/render',
   '/personal-os/visualization/artifacts',

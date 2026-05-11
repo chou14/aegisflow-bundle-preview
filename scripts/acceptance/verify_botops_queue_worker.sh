@@ -79,7 +79,7 @@ const m = require('${ROOT}/apps/worker-botops/index.js');
 const keys = Object.keys(m).sort().join(',');
 console.log(keys);
 " 2>/dev/null)
-if echo "$EXPORTS" | grep -q "consumeQueue" && echo "$EXPORTS" | grep -q "pushToOutbox" && echo "$EXPORTS" | grep -q "pushWorkerResults" && echo "$EXPORTS" | grep -q "pushDecompositionSummary"; then
+if echo "$EXPORTS" | grep -q "consumeQueue" && echo "$EXPORTS" | grep -q "pushToOutbox" && echo "$EXPORTS" | grep -q "pushWorkerResults" && echo "$EXPORTS" | grep -q "pushDecompositionSummary" && echo "$EXPORTS" | grep -q "pushCachedDecomposition"; then
   pass "index.js 导出完整"
 else
   fail "index.js 导出不完整: $EXPORTS"
@@ -98,8 +98,8 @@ fi
 
 # 9. pushDecompositionSummary 功能检查
 echo "[9] pushDecompositionSummary 摘要生成"
-SUMMARY_TEST=$(node -e "
-const { pushDecompositionSummary } = require('${ROOT}/apps/worker-botops/outbox-pusher');
+SUMMARY_TEST=$(AEGISFLOW_PUBLIC_BASE_URL="https://easoncode.uk" node -e "
+const { pushDecompositionSummary, pushCachedDecomposition } = require('${ROOT}/apps/worker-botops/outbox-pusher');
 const entry = pushDecompositionSummary({
   routing: 'engineering_decomposition',
   status: 'completed',
@@ -109,16 +109,24 @@ const entry = pushDecompositionSummary({
   thoughtsDetected: 6,
   cardPath: 'knowledge/daily-reading/repo-cards/2026-05-01-volcengineopenviking.md'
 }, 'test_channel', 'wechat');
+const cached = pushCachedDecomposition({
+  routing: 'engineering_decomposition',
+  url: 'https://github.com/anthropics/prompt-eng-interactive-tutorial',
+  repo: 'anthropics/prompt-eng-interactive-tutorial',
+  cardPath: 'knowledge/daily-reading/repo-cards/2026-05-11-anthropicsprompt-eng-interactive-tutorial.md'
+}, 'test_channel', 'telegram');
 console.log(JSON.stringify({
   ok: !!entry,
   textLen: entry ? entry.text.length : 0,
   hasRepo: entry ? entry.text.includes('volcengine/OpenViking') : false,
   hasOneLiner: entry ? entry.text.includes('OpenViking 宣称') : false,
-  hasCardPath: entry ? entry.text.includes('knowledge/daily-reading') : false
+  hasCardPath: entry ? entry.text.includes('knowledge/daily-reading') : false,
+  hasPublicUrl: entry ? entry.text.includes('https://easoncode.uk/personal-os/card?path=') : false,
+  cachedOk: cached ? cached.text.includes('缓存复用') && cached.text.includes('https://easoncode.uk/personal-os/card?path=') : false
 }));
 " 2>/dev/null)
-if echo "$SUMMARY_TEST" | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get('ok') and d.get('hasRepo') and d.get('hasOneLiner') else 1)" 2>/dev/null; then
-  pass "pushDecompositionSummary 生成含 repo + 一句话 + cardPath"
+if echo "$SUMMARY_TEST" | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get('ok') and d.get('hasRepo') and d.get('hasOneLiner') and d.get('hasPublicUrl') and d.get('cachedOk') else 1)" 2>/dev/null; then
+  pass "pushDecompositionSummary 生成含 repo + 一句话 + 公开卡片链接，cached 复用也推送链接"
 else
   fail "pushDecompositionSummary 摘要不完整: $SUMMARY_TEST"
 fi
