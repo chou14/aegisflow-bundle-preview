@@ -1,8 +1,8 @@
 # AegisFlow Personal OS Acceptance Report
 
-- Date: 2026-05-04T00:04:42Z
+- Date: 2026-05-11T13:30:36Z
 - Branch: personal-os-engineering
-- Commit: 6a41d8e
+- Commit: this commit
 - Overall Result: PASS
 - Command Log: artifacts/acceptance/acceptance-commands.log
 
@@ -22,6 +22,7 @@
 | Device Adapters | PASS | adapter registry and manual normalization passed |
 | Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |
 | Sandbox policy | PASS | policy guardrails validated |
+| BotOps Multiplatform Outbox | PASS | `verify_astrbot_bridge.sh`, `verify_all.sh`, and `artifacts/acceptance/botops-multiplatform-outbox-2026-05-11.md` passed |
 | Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |
 | Public Site | PASS | publish gate sync, static build and deploy guards passed |
 | Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |

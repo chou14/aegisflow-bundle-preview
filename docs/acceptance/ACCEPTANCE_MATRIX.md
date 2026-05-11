@@ -50,7 +50,7 @@ This matrix separates deterministic MVP checks from planned external service che
 | B0.8 | Feishu CLI Sidecar | `bash scripts/acceptance/verify_feishu_cli_sidecar.sh` | wrapper 脚本存在、可执行、强制 allowlist，dry-run 写入 `runtime/context/feishu-cli/` |
 | B0.9 | TrendShift 真实适配器 | `bash scripts/acceptance/verify_botops_queue_worker.sh` | `apps/worker-botops/trendshift-adapter.js` 可加载，`fetchTrendingRepos` 可解析 trendshift.io 首页，调度器给后续工程拆解队列预留真实超时窗口 |
 | B0.10 | BotOps 工程拆解队列 | 同上 | `apps/worker-botops/queue-worker.js` 可加载，dry-run 模式正常，`consumeQueue` 返回正确摘要 |
-| B0.11 | Outbox 轮询推送 | 同上 | `apps/worker-botops/outbox-pusher.js` 可加载、写入 JSONL，AstrBot 插件含 `_poll_outbox` 方法，消息发送成功后再调用 `/api/bot/outbox/delivered` 确认；watchdog 会补发已完成但未入 outbox 的摘要 |
+| B0.11 | Outbox 轮询推送 | 同上 | `apps/worker-botops/outbox-pusher.js` 可加载、写入 JSONL，AstrBot 插件含 `_poll_outbox` 方法，可按配置轮询 `wechat/feishu/telegram`，消息发送成功后再调用 `/api/bot/outbox/delivered` 确认；watchdog 会补发已完成但未入 outbox 的摘要 |
 | B0.12 | Mermaid DAG 图片推送 | 同上 | `pushDiagramCard` 从 card 提取 Mermaid 块、编码为 mermaid.ink PNG URL、写入 outbox `imageUrl` 字段；AstrBot `_poll_outbox` 支持 `Image` 组件下发，图片发送失败降级为文本链接 |
 
 ## D. Engineering Components Knowledge Base
