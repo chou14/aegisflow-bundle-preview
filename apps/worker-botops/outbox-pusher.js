@@ -42,7 +42,7 @@ function publicBaseUrl() {
   if (appDomain && !appDomain.includes('your-')) return `https://${appDomain}`.replace(/\/+$/, '');
   const baseUrl = String(process.env.BASE_URL || '').trim();
   if (baseUrl && !baseUrl.includes('your-domain')) return baseUrl.replace(/\/+$/, '');
-  return '';
+  return 'https://easoncode.uk';
 }
 
 function cardPublicUrl(cardPath) {
