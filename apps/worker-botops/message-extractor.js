@@ -1,6 +1,6 @@
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/gi;
 const GITHUB_REPO_PATTERN = /^https?:\/\/github\.com\/([^/\s#?]+)\/([^/\s#?.]+)(?:[/?#].*)?$/i;
-const COMMAND_PATTERN = /(?:^|\s)\/([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+([\s\S]*))?$/;
+const COMMAND_PATTERN = /(?:^|\s)\/([a-zA-Z][a-zA-Z0-9_-]*)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/;
 
 function unique(values) {
   return Array.from(new Set((values || []).filter(Boolean)));
@@ -29,7 +29,7 @@ function parseSlashCommand(text) {
   const match = clean.match(COMMAND_PATTERN);
   if (!match) return null;
   return {
-    raw: clean,
+    raw: `/${String(match[1] || '').toLowerCase()} ${String(match[2] || '').trim()}`.trim(),
     command: String(match[1] || '').toLowerCase(),
     args: String(match[2] || '').trim()
   };

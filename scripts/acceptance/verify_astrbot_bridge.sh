@@ -28,6 +28,14 @@ check "passive group GitHub links and offline retry are guarded" bash -lc "grep 
 check "outbox poller requests configured platform filters" bash -lc "grep -q 'outbox_platforms' integrations/astrbot/personal-os-bridge/config.example.yaml && grep -q 'cfg\\[\"outbox_platforms\"\\]' integrations/astrbot/personal-os-bridge/main.py && grep -q '\"limit\": \"10\"' integrations/astrbot/personal-os-bridge/main.py"
 check "outbox supports wechat feishu telegram matching" bash -lc "grep -q '_platform_matches' integrations/astrbot/personal-os-bridge/main.py && grep -q 'telegram' integrations/astrbot/personal-os-bridge/main.py && grep -q 'feishu' integrations/astrbot/personal-os-bridge/main.py"
 check "outbox only acks positive send results" bash -lc "grep -q '_send_chain_by_session' integrations/astrbot/personal-os-bridge/main.py && grep -q 'return bool(await plat._send_to_session' integrations/astrbot/personal-os-bridge/main.py && grep -q 'if sent and msg.get(\"id\")' integrations/astrbot/personal-os-bridge/main.py"
+check "telegram platformmetadata normalizes before inbox" bash -lc "grep -q 'meta_match' integrations/astrbot/personal-os-bridge/main.py && grep -q 'return \"telegram\"' integrations/astrbot/personal-os-bridge/main.py"
+check "telegram slash commands allow bot username suffix" bash -lc "grep -q '@\\[A-Za-z0-9_\\]' integrations/astrbot/personal-os-bridge/main.py && python3 - <<'PY'
+from pathlib import Path
+ns = {}
+src = Path('integrations/astrbot/personal-os-bridge/main.py').read_text()
+exec(compile(src, 'main.py', 'exec'), ns)
+assert ns['_slash_command']('/repo@KnowledgeShareBot https://github.com/a/b') == '/repo https://github.com/a/b'
+PY"
 check "python bridge parses" python3 -m py_compile integrations/astrbot/personal-os-bridge/main.py
 
 echo ""

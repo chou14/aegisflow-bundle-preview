@@ -45,8 +45,13 @@ check "repo command routes to decomposition queue" bash -lc "
   grep -q 'engineering_decomposition'
 "
 
+check "telegram bot-suffixed repo command routes" bash -lc "
+  curl -sf -X POST '$BASE/api/bot/command' -H 'Content-Type: application/json' -d '{\"raw\":\"/repo@KnowledgeShareBot https://github.com/volcengine/OpenViking\",\"dryRun\":true,\"platform\":\"platformmetadata(name='\"'\"'telegram'\"'\"', id='\"'\"'bot'\"'\"')\"}' |
+  grep -q 'engineering_decomposition'
+"
+
 check "bot chat returns accepted for async outbox reply" bash -lc "
-  curl -sf -X POST '$BASE/api/bot/chat' -H 'Content-Type: application/json' -d '{\"text\":\"hello\",\"platform\":\"wechat\",\"profile\":\"deepseek-v4-pro\"}' |
+  curl -sf -X POST '$BASE/api/bot/chat' -H 'Content-Type: application/json' -d '{\"text\":\"hello\",\"platform\":\"platformmetadata(name='\"'\"'telegram'\"'\"', id='\"'\"'bot'\"'\"')\",\"profile\":\"deepseek-v4-pro\"}' |
   grep -q '\"mode\":\"accepted\"'
 "
 

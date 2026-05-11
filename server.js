@@ -219,10 +219,23 @@ function botopsTraceId(prefix = 'botops') {
   return `${prefix}_${crypto.randomUUID()}`;
 }
 
+function normalizeBotPlatform(platform, fallback = 'wechat') {
+  if (platform && typeof platform === 'object') {
+    return normalizeBotPlatform(platform.name || platform.id || platform.platform || '', fallback);
+  }
+  const clean = String(platform || fallback || 'wechat').trim().toLowerCase();
+  const metaMatch = clean.match(/name=['"]([a-z0-9_-]+)['"]/);
+  if (metaMatch) return normalizeBotPlatform(metaMatch[1], fallback);
+  if (clean === 'tg' || clean.includes('telegram')) return 'telegram';
+  if (clean.includes('feishu') || clean.includes('lark')) return 'feishu';
+  if (clean.includes('wechat') || clean.includes('weixin') || clean.includes('gewechat')) return 'wechat';
+  return clean.replace(/[^a-z0-9_-].*$/, '') || fallback || 'wechat';
+}
+
 function pushBotOutbox(platform, channelId, text, extra = {}) {
   if (!channelId || !text) return null;
   return botopsWorker.pushToOutbox({
-    platform: platform || 'wechat',
+    platform: normalizeBotPlatform(platform),
     channelId,
     text,
     ...extra
@@ -3706,7 +3719,7 @@ app.post('/api/bot/inbox', (req, res) => {
     // 即时触发消费：如果有队列项被写入，fire-and-forget 调用 consumeQueue
     // 互斥锁保证不会与 scheduler 冲突；如果 scheduler 正在消费则跳过
     if (result.extractedItems && result.extractedItems.length > 0) {
-      const platform = req.body?.platform || 'wechat';
+      const platform = normalizeBotPlatform(req.body?.platform);
       const channelId = req.body?.channelId || '';
       const traceId = normalizeClientTraceId(req.body?.clientTraceId) || botopsTraceId('inbox');
       if (channelId) {
@@ -3761,7 +3774,7 @@ app.post('/api/bot/command', async (req, res) => {
     } else if (command.command === 'repo' && command.repoUrl) {
       // /repo <github_url> → 提交到 inbox 生成队列项，然后触发 worker
       const traceId = botopsTraceId('repo');
-      const platform = req.body?.platform || 'wechat';
+      const platform = normalizeBotPlatform(req.body?.platform);
       const channelId = req.body?.channelId || 'repo-command';
       const inboxResult = botopsWorker.handleInbox(ROOT, {
         platform,
@@ -3813,7 +3826,7 @@ app.post('/api/bot/command', async (req, res) => {
     } else if (command.command === 'deeprepo' && command.repoUrl) {
       // /deeprepo <github_url> → 深度拆解，20 分钟超时
       const traceId = botopsTraceId('deeprepo');
-      const platform = req.body?.platform || 'wechat';
+      const platform = normalizeBotPlatform(req.body?.platform);
       const channelId = req.body?.channelId || 'deeprepo-command';
       const inboxResult = botopsWorker.handleInbox(ROOT, {
         platform,
@@ -3904,7 +3917,7 @@ app.post('/api/bot/command', async (req, res) => {
 app.post('/api/bot/chat', async (req, res) => {
   try {
     const text = String(req.body?.text || '').trim();
-    const platform = String(req.body?.platform || 'wechat');
+    const platform = normalizeBotPlatform(req.body?.platform);
     const channelId = String(req.body?.channelId || '').trim();
     const senderName = String(req.body?.sender?.name || req.body?.senderName || 'user');
     const profile = String(req.body?.profile || 'deepseek-v4-pro');
