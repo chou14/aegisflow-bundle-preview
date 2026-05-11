@@ -5,7 +5,8 @@ services:
     working_dir: /app
     command: bash -lc "npm ci || npm install && node server.js"
     env_file:
-      - .env.production
+      - path: .env.production
+        required: false
     volumes:
       - ../../:/app
       - ../../knowledge:/app/knowledge
@@ -28,7 +29,8 @@ services:
     working_dir: /app
     command: bash -lc "npm ci || npm install && node apps/worker-scheduler/index.js"
     env_file:
-      - .env.production
+      - path: .env.production
+        required: false
     volumes:
       - ../../:/app
       - ../../knowledge:/app/knowledge

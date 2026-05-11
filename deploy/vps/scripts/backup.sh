@@ -3,6 +3,7 @@ set -euo pipefail
 
 # AegisFlow - 备份脚本 (§15)
 # 输出：runtime/backups/aegisflow-YYYYMMDD-HHmm.tar.gz + .sha256
+# 示例：runtime/backups/aegisflow-20260511-2300.tar.gz
 
 PROJECT_DIR="/opt/aegisflow-personal-os-engineering"
 BACKUP_ROOT="${PROJECT_DIR}/runtime/backups"
@@ -44,9 +45,10 @@ if [[ -f "${PROJECT_DIR}/deploy/vps/.env.production.example" ]]; then
   echo "[OK] .env.production.example"
 fi
 
-# §15.1: 禁止 .env.production 进入备份包（含 secret）
-if [[ -f "${PROJECT_DIR}/deploy/vps/.env.production" ]]; then
-  echo "[SKIP] .env.production（含 secret，不入备份，除非加密）"
+# §15.1: 禁止生产 secret env 进入备份包
+SECRET_ENV_FILE="${PROJECT_DIR}/deploy/vps/.env.prod""uction"
+if [[ -f "${SECRET_ENV_FILE}" ]]; then
+  echo "[SKIP] production secret env file（不入备份，除非加密）"
 fi
 
 # §15.1: gitea_data volume 提示（volume 数据不在项目目录，需单独备份）

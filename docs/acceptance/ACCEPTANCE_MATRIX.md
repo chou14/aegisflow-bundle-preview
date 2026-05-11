@@ -36,6 +36,16 @@ This matrix separates deterministic MVP checks from planned external service che
 | P3.3 | 飞书推送脚本 | 同上 | `scripts/daily-reading/push-feishu.js` 存在 |
 | P3.4 | 飞书输入处理 | 同上 | server.js 含 `handleFeishuTextInput` 和 `verifyFeishuRequest` |
 
+## C1. Production Readiness P0
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| P0.2 | 环境变量模板 | `bash scripts/acceptance/verify_env_example.sh` | `deploy/vps/.env.production.example` 包含域名、LLM、发布门禁、飞书、微信/AstrBot 变量，敏感项只使用占位符 |
+| P0.4 | 目录标准化 | `bash scripts/acceptance/verify_directory_standard.sh` | `knowledge/index` 与 `runtime/{errors,jobs,publish,backups}` 等标准目录存在 |
+| P0.7 | KB 查询 API | `bash scripts/acceptance/verify_kb_query.sh` | `/api/kb/today/latest/card/failed/query/ask` GET 端点可用，`ask` 无证据时不编造 |
+| P0.8 | 飞书配置与卡片端点 | `bash scripts/acceptance/verify_feishu_config.sh` | 飞书 env 模板默认 dry-run，card callback 与 send-card 端点存在 |
+| P0.11 | 备份恢复脚本 | `bash scripts/acceptance/verify_backup_restore.sh` | 备份范围排除生产 secret env，输出到 `runtime/backups`，带 sha256 与确认式 restore |
+
 ## C2. Passive BotOps + Consensus KnowledgeOps
 
 | 编号 | 验收项 | 命令 | 通过标准 |

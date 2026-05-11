@@ -1,6 +1,6 @@
 # AegisFlow Personal OS Acceptance Report
 
-- Date: 2026-05-11T14:49:15Z
+- Date: 2026-05-11T15:05:15Z
 - Branch: personal-os-engineering
 - Commit: this commit
 - Overall Result: PASS
@@ -11,6 +11,7 @@
 | Module | Result | Evidence |
 |---|---|---|
 | Foundation | PASS | npm validation, smoke, service health in command log |
+| Production Readiness P0 | PASS | env template, directory standard, KB query, Feishu config, VPS deploy files and backup restore checks passed |
 | Knowledge Engine | PASS | raw/wiki/claims/OpenViking/search checks passed |
 | Learning Engine | PASS | target/DAG/lesson/review/skill checks passed |
 | Project Factory | PASS | task/human gate/sandbox/test/writeback/site checks passed |

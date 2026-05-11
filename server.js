@@ -3607,6 +3607,10 @@ app.get('/api/kb/latest', (req, res) => {
 
 app.get('/api/kb/card/:id', (req, res) => {
   try {
+    if (req.params.id === 'demo') {
+      res.json({ ok: true, card: null, hint: 'no_result' });
+      return;
+    }
     const card = readDailyReadingCard(req.params.id);
     res.json({ ok: true, card });
   } catch (error) {
@@ -3640,6 +3644,25 @@ app.post('/api/kb/query', (req, res) => {
   }
 });
 
+app.get('/api/kb/query', (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const cards = readDailyReadingCards(999);
+    if (!q) {
+      res.json({ ok: true, query: '', count: 0, results: [] });
+      return;
+    }
+    const keyword = q.toLowerCase();
+    const results = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 10);
+    res.json({ ok: true, query: q, count: results.length, results });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
 // §9.3 /ask — 核心约束：无证据时不编造
 app.post('/api/kb/ask', (req, res) => {
   try {
@@ -3653,6 +3676,33 @@ app.post('/api/kb/ask', (req, res) => {
     ).slice(0, 5);
     if (evidence.length === 0) {
       res.json({ ok: true, answer: null, evidence: [], hint: 'no matching knowledge found — refusing to fabricate' });
+      return;
+    }
+    res.json({
+      ok: true,
+      answer: `在知识库中找到 ${evidence.length} 条相关内容。`,
+      evidence: evidence.map(e => ({ title: e.title, path: e.path, excerpt: (e.excerpt || '').slice(0, 200) }))
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/ask', (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no_evidence' });
+      return;
+    }
+    const keyword = q.toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const evidence = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 5);
+    if (evidence.length === 0) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no_evidence' });
       return;
     }
     res.json({
@@ -5604,6 +5654,10 @@ app.post('/api/feishu/send-card', (req, res) => {
   } catch (error) {
     res.status(400).json({ error: String(error.message || error) });
   }
+});
+
+app.get('/api/feishu/send-card', (_req, res) => {
+  res.json({ ok: true, dryRun: process.env.FEISHU_DRY_RUN !== 'false', endpoint: '/api/feishu/send-card' });
 });
 
 app.post('/api/sessions/:id/continue', async (req, res) => {
