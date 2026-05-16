@@ -43,6 +43,10 @@ services:
   caddy:
     image: caddy:2
     container_name: aegisflow-caddy
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:-easoncode.uk}
+      - BLOG_DOMAIN=${BLOG_DOMAIN:-blog.easoncode.uk}
+      - GIT_DOMAIN=${GIT_DOMAIN:-git.easoncode.uk}
     ports:
       - "80:80"
       - "443:443"
