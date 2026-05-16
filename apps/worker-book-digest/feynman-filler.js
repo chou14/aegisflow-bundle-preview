@@ -28,7 +28,7 @@ function yamlString(value) {
  */
 function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) {
   const feynmanDir = path.join(root, 'knowledge', 'daily-reading', 'feynman');
-  fs.mkdirSync(feymanDir, { recursive: true });
+  fs.mkdirSync(feynmanDir, { recursive: true });
 
   const cards = [];
 

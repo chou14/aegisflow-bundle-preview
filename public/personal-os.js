@@ -75,6 +75,7 @@ const cardRouteState = {
 };
 
 const BOOK_CHUNK_SIZE = 2 * 1024 * 1024;
+const BOOK_PIPELINE_MODE_KEY = 'aegisflow_book_pipeline_mode';
 
 function createIngestTraceId() {
   const random = window.crypto?.randomUUID
@@ -214,9 +215,10 @@ async function uploadBookPdf() {
   const status = posQs('book-upload-status');
   const file = fileInput?.files?.[0];
   if (!file) {
-    if (status) status.textContent = '请选择 PDF 文件';
+    if (status) status.textContent = '请选择 PDF / EPUB / TXT 文件';
     return;
   }
+  const pipelineMode = localStorage.getItem(BOOK_PIPELINE_MODE_KEY) || 'simple';
   const uploadId = `pdf-${file.name}-${file.size}-${file.lastModified}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120);
   const totalChunks = Math.max(1, Math.ceil(file.size / BOOK_CHUNK_SIZE));
   const traceId = createIngestTraceId();
@@ -236,15 +238,34 @@ async function uploadBookPdf() {
       if (status) status.textContent = `上传中 ${index + 1}/${totalChunks}`;
       await fetchJson('/api/personal-os/books/upload/chunk', { method: 'POST', body: form });
     }
-    if (status) status.textContent = '上传完成，正在拆解…';
-    const result = await fetchJson('/api/personal-os/books/upload/complete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uploadId, fileName: file.name, totalChunks, title: titleInput?.value || file.name, clientTraceId: traceId })
-    });
-    if (status) status.innerHTML = `拆解完成 → ${posEscape(result.cardPath || '')} <button class="ghost-btn compact-btn" type="button" data-action="view-ingest-result" data-card-path="${posEscape(result.cardPath || '')}">查看</button>${ingestTraceButtonHtml(traceId)}`;
+
+    if (pipelineMode === 'spine') {
+      // SpineDigest 管道：先完成上传，再触发 SpineDigest
+      if (status) status.textContent = '上传完成，正在触发 SpineDigest 管道…';
+      const result = await fetchJson('/api/book-digest/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uploadId,
+          title: titleInput?.value || file.name,
+          promptOverride: posQs('book-prompt-override-input')?.value || null,
+          learningGoal: posQs('book-learning-goal-input')?.value || ''
+        })
+      });
+      if (status) status.innerHTML = `SpineDigest 拆解完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0} <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(uploadId)}">查看详情</button>`;
+    } else {
+      // 简单文本提取管道
+      if (status) status.textContent = '上传完成，正在拆解…';
+      const result = await fetchJson('/api/personal-os/books/upload/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uploadId, fileName: file.name, totalChunks, title: titleInput?.value || file.name, clientTraceId: traceId })
+      });
+      if (status) status.innerHTML = `拆解完成 → ${posEscape(result.cardPath || '')} <button class="ghost-btn compact-btn" type="button" data-action="view-ingest-result" data-card-path="${posEscape(result.cardPath || '')}">查看</button>${ingestTraceButtonHtml(traceId)}`;
+      if (result.cardPath) await showDailyCard(result.cardPath);
+    }
+    await renderBookList();
     await refreshDashboard();
-    if (result.cardPath) await showDailyCard(result.cardPath);
   } catch (error) {
     if (status) status.innerHTML = `PDF 拆解失败：${posEscape(String(error.message || error).slice(0, 500))} ${ingestTraceButtonHtml(traceId)}`;
   } finally {
@@ -269,6 +290,202 @@ async function renderMermaidBlocks(blocks, prefix) {
       target.innerHTML = `<pre class="pos-mermaid">${posEscape(source)}</pre>`;
     }
   }
+}
+
+/* ---- 书籍列表 & 详情 ---- */
+
+function bookStatusChip(status) {
+  const map = {
+    not_found: 'closed',
+    uploaded_empty: 'awaiting-human',
+    uploaded: 'awaiting-human',
+    preprocessed: 'running',
+    digested: 'consensus'
+  };
+  const labels = {
+    not_found: '未找到',
+    uploaded_empty: '空文件',
+    uploaded: '已上传',
+    preprocessed: '预处理完成',
+    digested: '已拆解'
+  };
+  return `<span class="status-chip ${map[status] || 'running'}">${posEscape(labels[status] || status)}</span>`;
+}
+
+async function renderBookList() {
+  const container = posQs('book-list');
+  if (!container) return;
+  try {
+    const data = await fetchJson('/api/book-digest/list');
+    const books = data.books || [];
+    container.innerHTML = books.length
+      ? books.map((book) => `
+        <article class="pos-reading-card">
+          <div class="dock-title-row">
+            <strong>${posEscape(book.bookId)}</strong>
+            ${bookStatusChip(book.status)}
+          </div>
+          <div class="field-hint">${book.sdpubPath ? `sdpub: ${posEscape(book.sdpubPath)}` : posEscape(book.status)}</div>
+          <div class="pos-card-actions" style="margin-top:6px;">
+            <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(book.bookId)}">查看详情</button>
+            ${book.status === 'uploaded' || book.status === 'preprocessed' ? `<button class="teal-btn compact-btn" type="button" data-action="start-spine-digest" data-book-id="${posEscape(book.bookId)}">SpineDigest 拆解</button>` : ''}
+            ${book.status === 'digested' ? `<button class="ghost-btn compact-btn" type="button" data-action="re-digest-book" data-book-id="${posEscape(book.bookId)}">重新拆解</button>` : ''}
+          </div>
+        </article>
+      `).join('')
+      : '<div class="field-hint">还没有上传过书籍。上传 PDF 后会自动出现在这里。</div>';
+  } catch (error) {
+    container.innerHTML = `<div class="field-hint">书籍列表加载失败：${posEscape(String(error.message || error).slice(0, 240))}</div>`;
+  }
+}
+
+async function showBookDetail(bookId) {
+  const container = posQs('book-detail');
+  if (!container) return;
+  container.style.display = 'block';
+  container.innerHTML = '<div class="field-hint">正在加载书籍详情…</div>';
+  try {
+    const [statusData, resultData] = await Promise.all([
+      fetchJson(`/api/book-digest/status/${encodeURIComponent(bookId)}`),
+      fetchJson(`/api/book-digest/result/${encodeURIComponent(bookId)}`).catch(() => null)
+    ]);
+
+    const isDigested = statusData.status === 'digested';
+    let html = `
+      <div class="pos-reading-card">
+        <div class="dock-title-row">
+          <div class="dock-title">书籍详情：${posEscape(bookId)}</div>
+          ${bookStatusChip(statusData.status)}
+        </div>
+        <div class="field-hint">状态: ${posEscape(statusData.status)}${statusData.sdpubPath ? ` · sdpub: ${posEscape(statusData.sdpubPath)}` : ''}</div>
+    `;
+
+    if (isDigested && resultData) {
+      html += `
+        <div style="margin-top:12px;">
+          <div class="dock-title">拆解产物</div>
+          <div class="mini-stack">
+            <div class="mini-row"><span>Mermaid 知识图谱</span><strong>${resultData.mermaid_bundle ? '✓' : '—'}</strong></div>
+            <div class="mini-row"><span>Curriculum DAG</span><strong>${resultData.curriculum_dag ? '✓' : '—'}</strong></div>
+            <div class="mini-row"><span>费曼知识卡片</span><strong>${(resultData.feynman_cards || []).length} 张</strong></div>
+            <div class="mini-row"><span>sdpub 文件</span><strong>${resultData.sdpub_path ? '✓' : '—'}</strong></div>
+          </div>
+        </div>
+      `;
+
+      // Mermaid 图谱
+      if (resultData.mermaid_bundle) {
+        html += `
+          <div style="margin-top:12px;">
+            <div class="dock-title">知识图谱</div>
+            <button class="ghost-btn compact-btn" type="button" data-action="view-mermaid-bundle" data-card-path="${posEscape(resultData.mermaid_bundle)}" style="margin-top:4px;">查看 Mermaid 图谱</button>
+          </div>
+        `;
+      }
+
+      // 费曼卡片列表
+      const feynmanCards = resultData.feynman_cards || [];
+      if (feynmanCards.length) {
+        html += `
+          <div style="margin-top:12px;">
+            <div class="dock-title">费曼知识卡片</div>
+            <div class="pos-card-list">
+              ${feynmanCards.map((card, index) => `
+                <div class="mini-item">
+                  <strong>卡片 ${index + 1}</strong>
+                  <div class="field-hint">${posEscape(card)}</div>
+                  <button class="ghost-btn compact-btn" type="button" data-action="view-feynman-card" data-card-path="knowledge/daily-reading/feynman/${posEscape(card)}" style="margin-top:2px;">查看</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      // Curriculum DAG
+      if (resultData.curriculum_dag) {
+        html += `
+          <div style="margin-top:12px;">
+            <div class="dock-title">Curriculum DAG</div>
+            <button class="ghost-btn compact-btn" type="button" data-action="view-mermaid-bundle" data-card-path="${posEscape(resultData.curriculum_dag)}" style="margin-top:4px;">查看 DAG</button>
+          </div>
+        `;
+      }
+
+      // 重新拆解按钮
+      html += `
+        <div style="margin-top:12px;">
+          <button class="teal-btn compact-btn" type="button" data-action="re-digest-book" data-book-id="${posEscape(bookId)}">重新拆解</button>
+        </div>
+      `;
+    } else if (statusData.status === 'uploaded' || statusData.status === 'preprocessed') {
+      html += `
+        <div style="margin-top:12px;">
+          <div class="field-hint">书籍已上传但尚未完成 SpineDigest 拆解。</div>
+          <button class="teal-btn compact-btn" type="button" data-action="start-spine-digest" data-book-id="${posEscape(bookId)}" style="margin-top:6px;">启动 SpineDigest 拆解</button>
+        </div>
+      `;
+    }
+
+    html += '</div>';
+    container.innerHTML = html;
+  } catch (error) {
+    container.innerHTML = `<div class="field-hint">详情加载失败：${posEscape(String(error.message || error).slice(0, 240))}</div>`;
+  }
+}
+
+async function startSpineDigest(bookId) {
+  const status = posQs('book-upload-status');
+  if (status) status.textContent = `正在启动 SpineDigest 拆解：${bookId}…`;
+  try {
+    const result = await fetchJson('/api/book-digest/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uploadId: bookId,
+        title: bookId,
+        promptOverride: posQs('book-prompt-override-input')?.value || null,
+        learningGoal: posQs('book-learning-goal-input')?.value || ''
+      })
+    });
+    if (status) status.innerHTML = `SpineDigest 完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0}`;
+    await renderBookList();
+    await showBookDetail(bookId);
+  } catch (error) {
+    if (status) status.innerHTML = `SpineDigest 失败：${posEscape(String(error.message || error).slice(0, 500))}`;
+  }
+}
+
+async function reDigestBook(bookId) {
+  if (!window.confirm(`确认重新拆解书籍 ${bookId}？旧产物将被清除。`)) return;
+  const status = posQs('book-upload-status');
+  if (status) status.textContent = `正在重新拆解：${bookId}…`;
+  try {
+    const result = await fetchJson(`/api/book-digest/re-digest/${encodeURIComponent(bookId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: bookId,
+        promptOverride: posQs('book-prompt-override-input')?.value || null,
+        learningGoal: posQs('book-learning-goal-input')?.value || ''
+      })
+    });
+    if (status) status.innerHTML = `重新拆解完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0}`;
+    await renderBookList();
+    await showBookDetail(bookId);
+  } catch (error) {
+    if (status) status.innerHTML = `重新拆解失败：${posEscape(String(error.message || error).slice(0, 500))}`;
+  }
+}
+
+function applyBookPipelineMode(mode) {
+  localStorage.setItem(BOOK_PIPELINE_MODE_KEY, mode);
+  const simpleBtn = posQs('book-mode-simple');
+  const spineBtn = posQs('book-mode-spine');
+  const spineOptions = posQs('book-spine-options');
+  if (simpleBtn) simpleBtn.classList.toggle('active', mode === 'simple');
+  if (spineBtn) spineBtn.classList.toggle('active', mode === 'spine');
+  if (spineOptions) spineOptions.style.display = mode === 'spine' ? 'block' : 'none';
 }
 
 async function showDailyCard(cardPath) {
@@ -915,6 +1132,7 @@ async function refreshDashboard() {
     await renderSkillRegistry();
     await renderRecentKnowledge();
     await renderSourceWatch();
+    await renderBookList();
 
     // 可视化页面
     if (route === 'visualization') {
@@ -1343,6 +1561,21 @@ if (bookUploadBtn) {
   bookUploadBtn.addEventListener('click', uploadBookPdf);
 }
 
+const bookModeSimpleBtn = posQs('book-mode-simple');
+if (bookModeSimpleBtn) {
+  bookModeSimpleBtn.addEventListener('click', () => applyBookPipelineMode('simple'));
+}
+
+const bookModeSpineBtn = posQs('book-mode-spine');
+if (bookModeSpineBtn) {
+  bookModeSpineBtn.addEventListener('click', () => applyBookPipelineMode('spine'));
+}
+
+const bookListRefreshBtn = posQs('book-list-refresh-btn');
+if (bookListRefreshBtn) {
+  bookListRefreshBtn.addEventListener('click', renderBookList);
+}
+
 const sourceAddBtn = posQs('source-add-btn');
 if (sourceAddBtn) {
   sourceAddBtn.addEventListener('click', addSourceWatch);
@@ -1419,6 +1652,27 @@ document.addEventListener('click', async (event) => {
     const cardPath = actionNode.getAttribute('data-card-path');
     if (!cardPath) return;
     await deleteDailyCard(cardPath, actionNode.getAttribute('data-card-title'), actionNode);
+    return;
+  }
+  if (action === 'view-book-detail') {
+    const bookId = actionNode.getAttribute('data-book-id');
+    if (bookId) await showBookDetail(bookId);
+    return;
+  }
+  if (action === 'start-spine-digest') {
+    const bookId = actionNode.getAttribute('data-book-id');
+    if (bookId) await startSpineDigest(bookId);
+    return;
+  }
+  if (action === 're-digest-book') {
+    const bookId = actionNode.getAttribute('data-book-id');
+    if (bookId) await reDigestBook(bookId);
+    return;
+  }
+  if (action === 'view-feynman-card') {
+    const cardPath = actionNode.getAttribute('data-card-path');
+    if (cardPath) await showDailyCard(cardPath);
+    return;
   }
 });
 
@@ -1515,6 +1769,7 @@ if (supportInput) {
 /* ---- 初始化 ---- */
 
 applyIngestConfigToUI(loadIngestConfig());
+applyBookPipelineMode(localStorage.getItem(BOOK_PIPELINE_MODE_KEY) || 'simple');
 refreshDashboard().catch((error) => {
   posQs('pos-run-status').textContent = `看板加载失败：${String(error.message || error).slice(0, 160)}`;
 });

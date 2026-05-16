@@ -70,7 +70,7 @@ function digestBook({ root, filePath, title, bookId, promptOverride, learningGoa
   let inputForSpine = filePath;
   let preprocessingDone = false;
 
-  // 阶段 1：PDF 预处理
+  // 阶段 1：PDF 预处理（本地 pdftotext 提取）
   if (ext === '.pdf') {
     logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', extra: { from: 'pdf' } });
     const result = pdfPreprocessor.preprocessPdf({
@@ -79,8 +79,11 @@ function digestBook({ root, filePath, title, bookId, promptOverride, learningGoa
       outputDir: textsDir,
       config: config.spinedigest || config.pdf_craft || {}
     });
-    inputForSpine = result.epubPath;
+    inputForSpine = result.epubPath; // 本地模式返回 .txt 路径
     preprocessingDone = true;
+  } else if (ext === '.txt' || ext === '.md') {
+    // 非 PDF 文件直接作为 SpineDigest 输入
+    inputForSpine = filePath;
   }
 
   // 阶段 2：SpineDigest 拆解

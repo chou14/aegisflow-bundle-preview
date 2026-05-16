@@ -139,13 +139,31 @@
       <article class="pos-panel wide-2" id="book-digest-panel" style="display:none;">
         <div class="dock-title-row">
           <div class="dock-title">PDF 书籍拆解</div>
+          <div class="preview-toolbar" role="group" aria-label="拆解管道模式">
+            <button class="ghost-btn compact-btn active" type="button" id="book-mode-simple" data-pipeline-mode="simple">文本提取</button>
+            <button class="ghost-btn compact-btn" type="button" id="book-mode-spine" data-pipeline-mode="spine">SpineDigest 管道</button>
+          </div>
         </div>
         <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
-          <input id="book-pdf-input" type="file" accept="application/pdf,.pdf" style="flex:1;min-width:260px;" />
+          <input id="book-pdf-input" type="file" accept="application/pdf,.epub,.txt,.md" style="flex:1;min-width:260px;" />
           <input id="book-title-input" type="text" placeholder="书名（可选）" style="flex:1;min-width:220px;" />
           <button id="book-upload-btn" class="teal-btn compact-btn" type="button">上传并拆解</button>
         </div>
+        <div id="book-spine-options" style="display:none;margin-top:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <input id="book-learning-goal-input" type="text" placeholder="学习目标（可选，如：掌握分布式系统核心概念）" style="flex:1;min-width:300px;" />
+          </div>
+          <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:flex-start;">
+            <textarea id="book-prompt-override-input" rows="2" placeholder="自定义费曼 Prompt（可选，留空使用默认模板）" style="flex:1;min-width:300px;"></textarea>
+          </div>
+        </div>
         <div id="book-upload-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div class="dock-title-row" style="margin-top:16px;">
+          <div class="dock-title">已上传书籍</div>
+          <button id="book-list-refresh-btn" class="ghost-btn compact-btn" type="button">刷新列表</button>
+        </div>
+        <div id="book-list" class="pos-card-list" style="margin-top:8px;"></div>
+        <div id="book-detail" style="display:none;margin-top:12px;"></div>
       </article>
 
       <article class="pos-panel wide-2" id="sources-panel" style="display:none;">
