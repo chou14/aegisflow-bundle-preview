@@ -1,0 +1,7 @@
+{
+  "name": "@aegisflow/structured-logger",
+  "version": "0.1.0",
+  "description": "全链路 INTJ 结构化日志 — trace_id+assumptions+decision+cost 可检索回溯",
+  "main": "index.js",
+  "license": "MIT"
+}

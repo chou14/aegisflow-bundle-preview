@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=54
+TOTAL_STEPS=56
 
 run_step() {
   local step_num="$1" label="$2"
@@ -199,6 +199,12 @@ run_step 53 "Backup Restore (P0-11)" bash scripts/acceptance/verify_backup_resto
 
 # Step 54 — 全量 no-fallback
 run_step 54 "No-Fallback Global" bash scripts/acceptance/verify_no_fallback_global.sh "$ROOT"
+
+# Step 55 — PDF 书籍拆解
+run_step 55 "Book Digest" bash scripts/acceptance/verify_book_digest.sh
+
+# Step 56 — Source Ingest
+run_step 56 "Source Ingest" bash scripts/acceptance/verify_source_ingest.sh
 
 echo ""
 echo "========================================"

@@ -26,6 +26,8 @@
   <nav class="pos-tabs" aria-label="Personal OS navigation">
     <a href="/personal-os" data-route="/personal-os" class="active">总览</a>
     <a href="/personal-os/daily-reading" data-route="/personal-os/daily-reading">每日阅读</a>
+    <a href="/personal-os/books" data-route="/personal-os/books">书籍拆解</a>
+    <a href="/personal-os/sources" data-route="/personal-os/sources">信息源</a>
     <a href="/personal-os/knowledge" data-route="/personal-os/knowledge">知识库</a>
     <a href="/personal-os/learning" data-route="/personal-os/learning">学习进度</a>
     <a href="/personal-os/product-loop" data-route="/personal-os/product-loop">产品闭环</a>
@@ -132,6 +134,40 @@
           <a class="ghost-btn compact-btn" href="/personal-os/daily-reading">查看全部</a>
         </div>
         <div id="daily-card-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="book-digest-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">PDF 书籍拆解</div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+          <input id="book-pdf-input" type="file" accept="application/pdf,.pdf" style="flex:1;min-width:260px;" />
+          <input id="book-title-input" type="text" placeholder="书名（可选）" style="flex:1;min-width:220px;" />
+          <button id="book-upload-btn" class="teal-btn compact-btn" type="button">上传并拆解</button>
+        </div>
+        <div id="book-upload-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="sources-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">X / 公众号 / GitHub 信息源</div>
+          <button id="source-run-btn" class="ghost-btn compact-btn" type="button">运行一次采集</button>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+          <select id="source-type-select">
+            <option value="x_account">X 账号</option>
+            <option value="x_url">X 链接</option>
+            <option value="wechat_public_account">公众号</option>
+            <option value="wechat_article">公众号文章</option>
+            <option value="github">GitHub 项目</option>
+          </select>
+          <input id="source-value-input" type="text" placeholder="粘贴账号、链接或 GitHub URL" style="flex:1;min-width:260px;" />
+          <input id="source-collector-input" type="text" value="manual" placeholder="collector" style="width:140px;" />
+          <button id="source-add-btn" class="teal-btn compact-btn" type="button">添加</button>
+        </div>
+        <textarea id="source-notes-input" rows="3" placeholder="可选备注：粘贴帖子内容、GitHub 链接、采集器说明" style="width:100%;margin-top:10px;"></textarea>
+        <div id="source-watch-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div id="source-watch-list" class="pos-card-list" style="margin-top:12px;"></div>
       </article>
 
       <!-- 工程组件 -->

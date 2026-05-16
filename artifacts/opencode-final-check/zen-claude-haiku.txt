@@ -1,0 +1,4 @@
+[0m
+> build · claude-haiku-4-5
+[0m
+OK

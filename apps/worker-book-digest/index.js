@@ -1,0 +1,248 @@
+/**
+ * Book Digest Worker — 主入口。
+ * 书籍上传接收 → PDF 预处理 → SpineDigest 拆解 → .sdpub 解析 → 结构化输出。
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const logger = require('./logger');
+const pdfPreprocessor = require('./pdf-preprocessor');
+const spineRunner = require('./spine-runner');
+const sdpubParser = require('./sdpub-parser');
+const mermaidGenerator = require('./mermaid-generator');
+const curriculumBuilder = require('./curriculum-builder');
+const feynmanFiller = require('./feynman-filler');
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+/**
+ * 加载 SpineDigest 费曼 prompt 模板。
+ */
+function loadSpinePrompt(root, promptOverride) {
+  if (promptOverride) return promptOverride;
+  const defaultPath = path.join(root, 'prompts', 'book-digest', 'default-spine-prompt.md');
+  if (fs.existsSync(defaultPath)) {
+    return fs.readFileSync(defaultPath, 'utf8').trim();
+  }
+  return '采用费曼学习法：用最简单的话解释核心概念，像教给小学生一样；找出知识盲点、提供生活类比、练习题；提取关键知识单元，确保全面覆盖。';
+}
+
+/**
+ * 加载 book-digest 配置。
+ */
+function loadConfig(root) {
+  const configPath = path.join(root, 'config', 'book-digest', 'providers.local.json');
+  if (fs.existsSync(configPath)) {
+    try { return JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch (_) { /* 降级 */ }
+  }
+  const examplePath = path.join(root, 'config', 'book-digest', 'providers.example.json');
+  if (fs.existsSync(examplePath)) {
+    try { return JSON.parse(fs.readFileSync(examplePath, 'utf8')); } catch (_) { /* 降级 */ }
+  }
+  return {};
+}
+
+/**
+ * 完整的书籍拆解管道。
+ * @param {object} options
+ * @param {string} options.root - 项目根目录
+ * @param {string} options.filePath - 上传的文件绝对路径
+ * @param {string} options.title - 书籍标题
+ * @param {string} options.bookId - 唯一标识
+ * @param {string} [options.promptOverride] - 自定义 prompt
+ * @param {string} [options.learningGoal] - 学习目标
+ * @returns {object} 拆解结果
+ */
+function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal }) {
+  const config = loadConfig(root);
+  const textsDir = path.join(root, 'runtime', 'book-digest', 'texts');
+  ensureDir(textsDir);
+
+  const ext = path.extname(filePath).toLowerCase();
+  let inputForSpine = filePath;
+  let preprocessingDone = false;
+
+  // 阶段 1：PDF 预处理
+  if (ext === '.pdf') {
+    logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', extra: { from: 'pdf' } });
+    const result = pdfPreprocessor.preprocessPdf({
+      root,
+      inputPath: filePath,
+      outputDir: textsDir,
+      config: config.spinedigest || config.pdf_craft || {}
+    });
+    inputForSpine = result.epubPath;
+    preprocessingDone = true;
+  }
+
+  // 阶段 2：SpineDigest 拆解
+  const prompt = loadSpinePrompt(root, promptOverride);
+  logger.log({ root, op: 'spine.digest.start', bookId, status: 'ok' });
+
+  const spineResult = spineRunner.runSpineDigest({
+    root,
+    inputPath: inputForSpine,
+    outputDir: textsDir,
+    prompt,
+    config: config.spinedigest || {}
+  });
+
+  // 阶段 3：.sdpub 解析
+  const { chunks, snakes, summaries, meta } = sdpubParser.parseSdpub({
+    root,
+    sdpubPath: spineResult.sdpubPath
+  });
+
+  // 阶段 4：Mermaid 知识图谱生成
+  const mermaidArtifacts = mermaidGenerator.generateAll({
+    root,
+    bookId,
+    chunks,
+    snakes,
+    title
+  });
+
+  // 写入 Mermaid 源码到 knowledge 目录
+  const bookDir = path.join(root, 'knowledge', 'daily-reading', 'books');
+  ensureDir(bookDir);
+  const date = nowIso().slice(0, 10);
+
+  const mermaidBundlePath = path.join(bookDir, `${date}-${bookId}-mermaid.md`);
+  const mermaidBundle = [
+    `---`,
+    `title: "${(title || bookId).replace(/"/g, '\\"')}"`,
+    `page_type: "book_mermaid_graphs"`,
+    `book_id: "${bookId}"`,
+    `date: "${date}"`,
+    `status: "draft"`,
+    `publish: false`,
+    `---`,
+    '',
+    `# ${title || bookId} — 知识图谱`,
+    '',
+    '## 章节拓扑',
+    '',
+    '```mermaid',
+    mermaidArtifacts.chapterTopo,
+    '```',
+    '',
+    '## 概念 Mindmap',
+    '',
+    '```mermaid',
+    mermaidArtifacts.mindmap,
+    '```',
+    '',
+    '## 知识链 Snake Flow',
+    '',
+    '```mermaid',
+    mermaidArtifacts.snakeFlow,
+    '```',
+    ''
+  ].join('\n');
+  fs.writeFileSync(mermaidBundlePath, mermaidBundle, 'utf8');
+
+  // 阶段 5：Curriculum DAG
+  const dag = curriculumBuilder.buildCurriculumDAG({
+    root, bookId, title, chunks, snakes
+  });
+
+  // 阶段 6：费曼知识卡
+  const feynmanResult = feynmanFiller.fillFeynmanCards({
+    root, bookId, title, chunks, summaries
+  });
+
+  logger.log({
+    root,
+    op: 'digest.complete',
+    bookId,
+    status: 'ok',
+    extra: {
+      chunks_count: chunks.length,
+      snakes_count: snakes.length,
+      feynman_cards_count: feynmanResult.count,
+      mermaid_path: path.relative(root, mermaidBundlePath)
+    }
+  });
+
+  return {
+    ok: true,
+    bookId,
+    status: 'digested',
+    chunks_count: chunks.length,
+    snakes_count: snakes.length,
+    mermaid: {
+      chapterTopo: mermaidArtifacts.chapterTopo,
+      mindmap: mermaidArtifacts.mindmap,
+      snakeFlow: mermaidArtifacts.snakeFlow,
+      bundlePath: path.relative(root, mermaidBundlePath)
+    },
+    curriculum: {
+      nodes_count: dag.nodes.length,
+      edges_count: dag.edges.length
+    },
+    feynman: {
+      count: feynmanResult.count,
+      cards: feynmanResult.cards
+    },
+    sdpubPath: path.relative(root, spineResult.sdpubPath),
+    preprocessingDone
+  };
+}
+
+/**
+ * 查询指定书籍的拆解状态。
+ * 通过检查 runtime 目录中的文件存在性推断状态。
+ */
+function getStatus(root, bookId) {
+  const uploadDir = path.join(root, 'runtime', 'book-digest', 'uploads', bookId);
+  const textsDir = path.join(root, 'runtime', 'book-digest', 'texts');
+
+  if (!fs.existsSync(uploadDir)) {
+    return { bookId, status: 'not_found' };
+  }
+
+  // 检查是否有 PDF 文件
+  const uploadFiles = fs.readdirSync(uploadDir).filter((f) => !f.includes('chunks'));
+  if (uploadFiles.length === 0) {
+    return { bookId, status: 'uploaded_empty' };
+  }
+
+  // 检查是否有 .sdpub
+  const sdpubFile = fs.readdirSync(textsDir).find((f) => f.startsWith(bookId) && f.endsWith('.sdpub'));
+  if (sdpubFile) {
+    return { bookId, status: 'digested', sdpubPath: path.relative(root, path.join(textsDir, sdpubFile)) };
+  }
+
+  // 检查是否有 EPUB（预处理完成）
+  const epubFile = fs.readdirSync(textsDir).find((f) => f.startsWith(bookId) && f.endsWith('.epub'));
+  if (epubFile) {
+    return { bookId, status: 'preprocessed' };
+  }
+
+  return { bookId, status: 'uploaded' };
+}
+
+/**
+ * 列出所有已上传的书籍。
+ */
+function listBooks(root) {
+  const uploadDir = path.join(root, 'runtime', 'book-digest', 'uploads');
+  if (!fs.existsSync(uploadDir)) return [];
+
+  return fs.readdirSync(uploadDir)
+    .filter((name) => {
+      const stat = fs.statSync(path.join(uploadDir, name));
+      return stat.isDirectory();
+    })
+    .map((bookId) => getStatus(root, bookId));
+}
+
+module.exports = { digestBook, getStatus, listBooks, loadConfig };

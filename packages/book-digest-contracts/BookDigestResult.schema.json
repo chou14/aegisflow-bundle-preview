@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BookDigestResult",
+  "description": "书籍拆解结果",
+  "type": "object",
+  "required": ["ok", "bookId", "status"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "bookId": { "type": "string" },
+    "status": { "type": "string", "enum": ["uploaded", "preprocessed", "digested", "error"] },
+    "chunks_count": { "type": "integer" },
+    "snakes_count": { "type": "integer" },
+    "mermaid": {
+      "type": "object",
+      "properties": {
+        "chapterTopo": { "type": "string" },
+        "mindmap": { "type": "string" },
+        "snakeFlow": { "type": "string" },
+        "bundlePath": { "type": "string" }
+      }
+    },
+    "curriculum": {
+      "type": "object",
+      "properties": {
+        "nodes_count": { "type": "integer" },
+        "edges_count": { "type": "integer" }
+      }
+    },
+    "feynman": {
+      "type": "object",
+      "properties": {
+        "count": { "type": "integer" },
+        "cards": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "sdpubPath": { "type": "string" },
+    "preprocessingDone": { "type": "boolean" }
+  }
+}

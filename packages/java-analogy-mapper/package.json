@@ -1,0 +1,7 @@
+{
+  "name": "@aegisflow/java-analogy-mapper",
+  "version": "0.1.0",
+  "description": "Java工程类比映射引擎 — 以Java体系为锚点吸收新技术知识",
+  "main": "index.js",
+  "license": "MIT"
+}

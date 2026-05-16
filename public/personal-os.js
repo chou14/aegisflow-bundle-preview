@@ -18,6 +18,8 @@ function yesNo(value) {
 function routeName() {
   const route = window.location.pathname;
   if (route.includes('/personal-os/card')) return 'daily-card';
+  if (route.includes('/personal-os/books')) return 'books';
+  if (route.includes('/personal-os/sources')) return 'sources';
   if (route.endsWith('/daily-reading')) return 'daily-reading';
   if (route.endsWith('/knowledge')) return 'knowledge';
   if (route.endsWith('/learning')) return 'learning';
@@ -71,6 +73,8 @@ const ingestTraceState = {
 const cardRouteState = {
   openedPath: ''
 };
+
+const BOOK_CHUNK_SIZE = 2 * 1024 * 1024;
 
 function createIngestTraceId() {
   const random = window.crypto?.randomUUID
@@ -134,6 +138,118 @@ function renderCards(cards) {
       </article>
     `).join('')
     : '<div class="field-hint">还没有 Daily Reading 卡片。点击“运行每日阅读”生成第一批。</div>';
+}
+
+async function renderSourceWatch() {
+  const list = posQs('source-watch-list');
+  if (!list) return;
+  try {
+    const data = await fetchJson('/api/personal-os/sources');
+    const sources = data.sources || [];
+    list.innerHTML = sources.length
+      ? sources.slice(0, 30).map((source) => `
+        <article class="pos-reading-card">
+          <div class="dock-title-row">
+            <strong>${posEscape(source.value)}</strong>
+            <span class="field-hint">${posEscape(source.type)} · ${posEscape(source.collector || 'manual')}</span>
+          </div>
+          <p>${posEscape(source.notes || '等待手动采集器或后续 official API adapter。')}</p>
+          <div class="field-hint">${posEscape(source.adapter || '')} · ${posEscape(source.createdAt || '')}</div>
+        </article>
+      `).join('')
+      : '<div class="field-hint">还没有信息源。先添加 X 账号、X 链接、公众号或 GitHub 项目。</div>';
+  } catch (error) {
+    list.innerHTML = `<div class="field-hint">信息源加载失败：${posEscape(String(error.message || error).slice(0, 180))}</div>`;
+  }
+}
+
+async function addSourceWatch() {
+  const valueInput = posQs('source-value-input');
+  const status = posQs('source-watch-status');
+  const value = String(valueInput?.value || '').trim();
+  if (!value) {
+    if (status) status.textContent = '请输入账号或链接';
+    return;
+  }
+  try {
+    const result = await fetchJson('/api/personal-os/sources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: posQs('source-type-select')?.value || 'x_account',
+        value,
+        collector: posQs('source-collector-input')?.value || 'manual',
+        notes: posQs('source-notes-input')?.value || '',
+        adapter: 'manual_now_official_api_ready'
+      })
+    });
+    if (status) status.textContent = `已添加：${result.source?.type || ''}`;
+    if (valueInput) valueInput.value = '';
+    const notes = posQs('source-notes-input');
+    if (notes) notes.value = '';
+    await renderSourceWatch();
+  } catch (error) {
+    if (status) status.textContent = `添加失败：${String(error.message || error).slice(0, 220)}`;
+  }
+}
+
+async function runSourceWatchOnce() {
+  const status = posQs('source-watch-status');
+  if (status) status.textContent = '正在运行保守采集器…';
+  try {
+    const result = await fetchJson('/api/personal-os/sources/run-once', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ traceId: createIngestTraceId() })
+    });
+    if (status) status.textContent = `采集完成：检查 ${result.checked} 个源，候选 ${result.candidates}，GitHub 入队 ${result.queuedGithub}`;
+  } catch (error) {
+    if (status) status.textContent = `采集失败：${String(error.message || error).slice(0, 220)}`;
+  }
+}
+
+async function uploadBookPdf() {
+  const fileInput = posQs('book-pdf-input');
+  const titleInput = posQs('book-title-input');
+  const status = posQs('book-upload-status');
+  const file = fileInput?.files?.[0];
+  if (!file) {
+    if (status) status.textContent = '请选择 PDF 文件';
+    return;
+  }
+  const uploadId = `pdf-${file.name}-${file.size}-${file.lastModified}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120);
+  const totalChunks = Math.max(1, Math.ceil(file.size / BOOK_CHUNK_SIZE));
+  const traceId = createIngestTraceId();
+  const button = posQs('book-upload-btn');
+  if (button) button.disabled = true;
+  try {
+    const uploaded = await fetchJson(`/api/personal-os/books/upload/status?uploadId=${encodeURIComponent(uploadId)}&totalChunks=${totalChunks}`);
+    const received = new Set(uploaded.received || []);
+    for (let index = 0; index < totalChunks; index += 1) {
+      if (received.has(index)) continue;
+      const form = new FormData();
+      form.append('uploadId', uploadId);
+      form.append('fileName', file.name);
+      form.append('index', String(index));
+      form.append('totalChunks', String(totalChunks));
+      form.append('chunk', file.slice(index * BOOK_CHUNK_SIZE, Math.min(file.size, (index + 1) * BOOK_CHUNK_SIZE)), file.name);
+      if (status) status.textContent = `上传中 ${index + 1}/${totalChunks}`;
+      await fetchJson('/api/personal-os/books/upload/chunk', { method: 'POST', body: form });
+    }
+    if (status) status.textContent = '上传完成，正在拆解…';
+    const result = await fetchJson('/api/personal-os/books/upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId, fileName: file.name, totalChunks, title: titleInput?.value || file.name, clientTraceId: traceId })
+    });
+    if (status) status.innerHTML = `拆解完成 → ${posEscape(result.cardPath || '')} <button class="ghost-btn compact-btn" type="button" data-action="view-ingest-result" data-card-path="${posEscape(result.cardPath || '')}">查看</button>${ingestTraceButtonHtml(traceId)}`;
+    await refreshDashboard();
+    if (result.cardPath) await showDailyCard(result.cardPath);
+  } catch (error) {
+    if (status) status.innerHTML = `PDF 拆解失败：${posEscape(String(error.message || error).slice(0, 500))} ${ingestTraceButtonHtml(traceId)}`;
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 async function renderMermaidBlocks(blocks, prefix) {
@@ -734,6 +850,8 @@ function toggleSupportDrawer() {
 const ROUTE_PANEL_MAP = {
   overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'botops-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
   'daily-reading': ['daily-reading-panel', 'recent-kb-panel'],
+  books: ['book-digest-panel', 'daily-reading-panel'],
+  sources: ['sources-panel', 'botops-panel', 'botops-inbox-panel'],
   knowledge: ['knowledge-stats-panel', 'recent-kb-panel', 'daily-reading-panel'],
   learning: ['learning-panel', 'learning-roadmap-panel', 'skills-registry-panel'],
   'product-loop': ['product-loop-panel', 'scheduler-panel'],
@@ -796,6 +914,7 @@ async function refreshDashboard() {
     renderKnowledgeStats(data.knowledgeBase || {});
     await renderSkillRegistry();
     await renderRecentKnowledge();
+    await renderSourceWatch();
 
     // 可视化页面
     if (route === 'visualization') {
@@ -1217,6 +1336,21 @@ if (schedulerBtn) {
 const ingestBtn = posQs('ingest-url-btn');
 if (ingestBtn) {
   ingestBtn.addEventListener('click', runIngestUrl);
+}
+
+const bookUploadBtn = posQs('book-upload-btn');
+if (bookUploadBtn) {
+  bookUploadBtn.addEventListener('click', uploadBookPdf);
+}
+
+const sourceAddBtn = posQs('source-add-btn');
+if (sourceAddBtn) {
+  sourceAddBtn.addEventListener('click', addSourceWatch);
+}
+
+const sourceRunBtn = posQs('source-run-btn');
+if (sourceRunBtn) {
+  sourceRunBtn.addEventListener('click', runSourceWatchOnce);
 }
 
 const localIngestBtn = posQs('ingest-local-btn');

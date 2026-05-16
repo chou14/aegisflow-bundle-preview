@@ -19,6 +19,8 @@ const botopsWorker = require('./apps/worker-botops');
 const consensusEngine = require('./packages/consensus-engine');
 const { MemoryAlignmentEngine } = require('./packages/memory-alignment');
 const { KnowledgeIntegrationEngine } = require('./packages/knowledge-integration');
+const sourceIngest = require('./packages/source-ingest');
+const bookDigestWorker = require('./apps/worker-book-digest');
 
 const app = express();
 const server = http.createServer(app);
@@ -39,8 +41,11 @@ const DAILY_READING_CARD_DIRS = [
   DAILY_READING_DIR,
   path.join(DAILY_READING_DIR, 'repo-cards'),
   path.join(DAILY_READING_DIR, 'ingested'),
+  path.join(DAILY_READING_DIR, 'books'),
   path.join(DAILY_READING_DIR, 'feynman')
 ];
+const BOOK_UPLOAD_DIR = path.join(ROOT, 'runtime', 'book-digest', 'uploads');
+const BOOK_DIGEST_DIR = path.join(ROOT, 'runtime', 'book-digest');
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
 const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
@@ -127,6 +132,10 @@ function diagnosticLogPath(date = new Date()) {
 
 function ingestLogPath(date = new Date()) {
   return path.join(PERSONAL_OS_LOG_DIR, `ingest-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function bookDigestLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `book-digest-${date.toISOString().slice(0, 10)}.jsonl`);
 }
 
 function normalizeClientTraceId(value) {
@@ -3593,6 +3602,237 @@ app.post('/api/personal-os/daily-reading/run', (req, res) => {
   }
 });
 
+/* ---- Personal OS: Books + Source Watch ---- */
+
+function safeUploadId(value) {
+  return String(value || '').trim().replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120) || crypto.randomUUID();
+}
+
+function uploadChunkDir(uploadId) {
+  return path.join(BOOK_UPLOAD_DIR, safeUploadId(uploadId), 'chunks');
+}
+
+function uploadedChunkIndexes(uploadId) {
+  const dir = uploadChunkDir(uploadId);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .map((name) => Number(name.replace(/\.part$/, '')))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+    .sort((a, b) => a - b);
+}
+
+function combineBookUpload({ uploadId, fileName, totalChunks }) {
+  const cleanUploadId = safeUploadId(uploadId);
+  const cleanName = safeName(fileName || `${cleanUploadId}.pdf`).replace(/\.pdf$/i, '') || cleanUploadId;
+  const targetDir = path.join(BOOK_UPLOAD_DIR, cleanUploadId);
+  const chunkDir = path.join(targetDir, 'chunks');
+  const targetPath = path.join(targetDir, `${cleanName}.pdf`);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const buffers = [];
+  for (let index = 0; index < totalChunks; index += 1) {
+    const partPath = path.join(chunkDir, `${index}.part`);
+    if (!fs.existsSync(partPath)) throw new Error(`missing chunk ${index}`);
+    buffers.push(fs.readFileSync(partPath));
+  }
+  fs.writeFileSync(targetPath, Buffer.concat(buffers));
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
+  return { uploadId: cleanUploadId, filePath: targetPath, relativePath: path.relative(ROOT, targetPath).replace(/\\/g, '/'), sha256 };
+}
+
+app.get('/api/personal-os/books/upload/status', (req, res) => {
+  const uploadId = safeUploadId(req.query.uploadId);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.query.totalChunks || 1)));
+  const received = uploadedChunkIndexes(uploadId);
+  res.json({ ok: true, uploadId, totalChunks, received, complete: received.length >= totalChunks });
+});
+
+app.post('/api/personal-os/books/upload/chunk', upload.single('chunk'), (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId);
+  const index = Number(req.body?.index);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.body?.totalChunks || 1)));
+  if (!req.file || !Number.isInteger(index) || index < 0 || index >= totalChunks) {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'chunk.rejected', requestDiagnostics(req, { uploadId, index, totalChunks }));
+    res.status(400).json({ error: 'invalid chunk upload', diagnosticId });
+    return;
+  }
+  const dir = uploadChunkDir(uploadId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${index}.part`), req.file.buffer);
+  const received = uploadedChunkIndexes(uploadId);
+  writePersonalOsDiagnostic('book.digest', 'chunk.received', { uploadId, index, totalChunks, received: received.length });
+  res.json({ ok: true, uploadId, index, totalChunks, received, complete: received.length >= totalChunks });
+});
+
+app.post('/api/personal-os/books/upload/complete', (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId);
+  const fileName = String(req.body?.fileName || `${uploadId}.pdf`);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.body?.totalChunks || 1)));
+  const title = String(req.body?.title || fileName.replace(/\.pdf$/i, '')).trim() || fileName;
+  const traceId = normalizeClientTraceId(req.body?.clientTraceId || `book-${uploadId}`);
+  try {
+    const combined = combineBookUpload({ uploadId, fileName, totalChunks });
+    writePersonalOsDiagnostic('book.digest', 'pdf.received', { uploadId, traceId, fileName, totalChunks, sha256: combined.sha256, path: combined.relativePath });
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('book-digest', [
+      'scripts/books/digest-pdf.js',
+      '--file', combined.relativePath,
+      '--title', title,
+      '--upload-id', uploadId,
+      '--trace-id', traceId
+    ], { cwd: ROOT, timeout: 180000, context: { uploadId, traceId, fileName } });
+    const parsed = extractJsonFromProcessOutput(result.stdout) || {};
+    if (result.error || result.status !== 0 || parsed.ok === false) {
+      const err = new Error(parsed.error || childProcessFailureMessage(result, 'book-digest', 180000));
+      err.diagnosticId = diagnosticId;
+      err.code = parsed.code || 'BOOK_DIGEST_FAILED';
+      throw err;
+    }
+    writePersonalOsDiagnostic('book.digest', 'card.written', { uploadId, traceId, diagnosticId, durationMs, cardPath: parsed.cardPath, extractionMode: parsed.extractionMode });
+    res.json({ ok: true, uploadId, traceId, diagnosticId, durationMs, ...parsed });
+  } catch (error) {
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('book.digest', 'failed', requestDiagnostics(req, { uploadId, traceId }), error);
+    res.status(error.code === 'TEXT_EXTRACTION_FAILED' ? 422 : 400).json({ ok: false, error: String(error.message || error), code: error.code || 'BOOK_DIGEST_FAILED', diagnosticId, traceId });
+  }
+});
+
+/* ---- Book Digest Engine: SpineDigest + PDF Craft 管道 ---- */
+
+app.post('/api/book-digest/start', (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId || req.body?.bookId);
+  const title = String(req.body?.title || uploadId).trim();
+  const promptOverride = req.body?.promptOverride || null;
+  const learningGoal = req.body?.learningGoal || '';
+  try {
+    const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+    if (!fs.existsSync(uploadDir)) {
+      res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+      return;
+    }
+    const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+    const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+    if (!mainFile) {
+      res.status(400).json({ ok: false, error: 'no supported file found in upload directory', uploadId });
+      return;
+    }
+    const filePath = path.join(uploadDir, mainFile);
+    const result = bookDigestWorker.digestBook({
+      root: ROOT,
+      filePath,
+      title,
+      bookId: uploadId,
+      promptOverride,
+      learningGoal
+    });
+    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
+    res.json(result);
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, title }, error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId, uploadId });
+  }
+});
+
+app.get('/api/book-digest/status/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  const status = bookDigestWorker.getStatus(ROOT, bookId);
+  res.json({ ok: true, ...status });
+});
+
+app.get('/api/book-digest/result/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  const status = bookDigestWorker.getStatus(ROOT, bookId);
+  if (status.status !== 'digested') {
+    res.json({ ok: true, bookId, status: status.status, message: '书籍尚未完成拆解' });
+    return;
+  }
+  // 读取 mermaid bundle
+  const bookDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
+  const mermaidFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-mermaid.md'));
+  const dagFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-curriculum-dag.json'));
+  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
+  let feynmanCards = [];
+  if (fs.existsSync(feynmanDir)) {
+    feynmanCards = fs.readdirSync(feynmanDir).filter((f) => f.includes(bookId) && f.endsWith('.md'));
+  }
+  res.json({
+    ok: true,
+    bookId,
+    status: 'digested',
+    mermaid_bundle: mermaidFiles[0] || null,
+    curriculum_dag: dagFiles[0] || null,
+    feynman_cards: feynmanCards,
+    sdpub_path: status.sdpubPath || null
+  });
+});
+
+app.get('/api/book-digest/list', (_req, res) => {
+  const books = bookDigestWorker.listBooks(ROOT);
+  res.json({ ok: true, books });
+});
+
+app.post('/api/book-digest/re-digest/:id', (req, res) => {
+  const uploadId = safeUploadId(req.params.id);
+  const promptOverride = req.body?.promptOverride || null;
+  try {
+    const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+    if (!fs.existsSync(uploadDir)) {
+      res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+      return;
+    }
+    const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+    const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+    if (!mainFile) {
+      res.status(400).json({ ok: false, error: 'no supported file found', uploadId });
+      return;
+    }
+    // 清除旧产物
+    const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+    if (fs.existsSync(textsDir)) {
+      const oldFiles = fs.readdirSync(textsDir).filter((f) => f.startsWith(uploadId));
+      for (const f of oldFiles) fs.unlinkSync(path.join(textsDir, f));
+    }
+    const filePath = path.join(uploadDir, mainFile);
+    const result = bookDigestWorker.digestBook({
+      root: ROOT,
+      filePath,
+      title: req.body?.title || uploadId,
+      bookId: uploadId,
+      promptOverride,
+      learningGoal: req.body?.learningGoal || ''
+    });
+    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
+    res.json(result);
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId }, error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId, uploadId });
+  }
+});
+
+app.get('/api/personal-os/sources', (_req, res) => {
+  res.json({ ok: true, sources: sourceIngest.listSources(ROOT) });
+});
+
+app.post('/api/personal-os/sources', (req, res) => {
+  try {
+    const source = sourceIngest.addSource(ROOT, req.body || {});
+    writePersonalOsDiagnostic('source.watch', 'source.added', { sourceId: source.id, type: source.type, collector: source.collector, adapter: source.adapter });
+    res.json({ ok: true, source });
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('source.watch', 'source.add_failed', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId });
+  }
+});
+
+app.post('/api/personal-os/sources/run-once', (req, res) => {
+  try {
+    const traceId = normalizeClientTraceId(req.body?.traceId || `source-${crypto.randomUUID()}`);
+    const result = sourceIngest.runOnce(ROOT, { traceId, channelId: req.body?.channelId || 'source-watch' });
+    writePersonalOsDiagnostic('source.watch', 'collector.run_once', result);
+    res.json(result);
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('source.watch', 'collector.failed', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId });
+  }
+});
+
 /* ---- §9.3 KB Query API (任务书标准端点) ---- */
 
 app.get('/api/kb/today', (_req, res) => {
@@ -5869,6 +6109,8 @@ app.get([
   '/personal-os/learning-roadmap/capabilities',
   '/personal-os/learning-roadmap/sources',
   '/personal-os/learning-roadmap/progress',
+  '/personal-os/books',
+  '/personal-os/sources',
   '/personal-os/product-loop',
   '/personal-os/feynman',
   '/personal-os/feynman/today',

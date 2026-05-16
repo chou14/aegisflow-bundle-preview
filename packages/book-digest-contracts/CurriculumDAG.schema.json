@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CurriculumDAG",
+  "description": "书籍学习 Curriculum DAG",
+  "type": "object",
+  "required": ["book_id", "title", "nodes", "edges", "meta"],
+  "properties": {
+    "book_id": { "type": "string" },
+    "title": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "title", "mastery", "order"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["knowledge_unit", "knowledge_snake"] },
+          "title": { "type": "string" },
+          "chapter": { "type": ["string", "null"] },
+          "concepts": { "type": "array", "items": { "type": "string" } },
+          "mastery": { "type": "number", "minimum": 0, "maximum": 1 },
+          "order": { "type": "integer" }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "type"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "type": { "type": "string", "enum": ["sequential", "snake_flow", "cross_chapter"] }
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "total_units": { "type": "integer" },
+        "total_edges": { "type": "integer" },
+        "generated_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
