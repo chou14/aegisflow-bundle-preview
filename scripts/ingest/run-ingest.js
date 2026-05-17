@@ -537,7 +537,29 @@ function buildFallbackDecomposition(evidence) {
     mermaid: {
       component_dag: 'flowchart TD\n  Repo --> Readme\n  Readme --> Unknown["需要 LLM 分析"]',
       runtime_sequence: 'sequenceDiagram\n  participant R as Repo\n  R->>R: （fallback 模式，无法生成运行时序列）',
-      data_flow: 'flowchart LR\n  Input --> Unknown["需要 LLM 分析"]'
+      data_flow: 'flowchart LR\n  Input --> Unknown["需要 LLM 分析"]',
+      problem_to_components_dag: 'flowchart TD\n  P[真实问题] --> C1[工程组件1]\n  P --> C2[工程组件2]\n  C1 --> F[核心流程]\n  C2 --> F\n  F --> V[可验证结果]',
+      verification_dag: 'flowchart TD\n  S1[编译通过] --> S2[单元测试]\n  S2 --> S3[集成测试]\n  S2 --> S4[静态分析]\n  S3 --> S5[验收测试]\n  S4 --> S5\n  S5 --> S6[部署检查]',
+      integration_mapping_dag: 'flowchart TD\n  Core[核心系统] --> Ext1[外部依赖1]\n  Core --> Ext2[外部依赖2]\n  Ext1 -.-> Alt1[替代方案1]\n  Ext2 -.-> Alt2[替代方案2]',
+      mindmap: `mindmap\n  root((Fallback))\n    需要LLM分析\n      配置API Key\n      重新运行`
+    },
+    mermaid_descriptions: {
+      component_dag: 'fallback 模式，需要 LLM 分析',
+      runtime_sequence: 'fallback 模式，无法生成运行时序列',
+      data_flow: 'fallback 模式，需要 LLM 分析',
+      problem_to_components_dag: 'fallback 模式，展示问题到组件的通用映射模板',
+      verification_dag: '通用验证步骤依赖模板，需要 LLM 根据项目实际情况调整',
+      integration_mapping_dag: '通用集成关系模板，需要 LLM 分析实际外部依赖',
+      mindmap: 'fallback 模式思维导图'
+    },
+    thought_chain_analysis: {
+      problem_why_exists: '（需要 LLM 分析。当前为 fallback 模式。）',
+      how_it_solves: '（需要 LLM 分析。）',
+      biggest_pain_point: '（需要 LLM 分析。）',
+      engineering_principle: '（需要 LLM 分析。）',
+      underlying_principle: '（需要 LLM 分析。）',
+      business_chain: '（需要 LLM 分析。）',
+      thought_chain: '（需要 LLM 分析。）'
     },
     codex_deep_read: {
       worth: false,
@@ -568,8 +590,44 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
   const mermaid = d.mermaid || {};
   const codex = d.codex_deep_read || {};
   const uncertainty = d.uncertainty || [];
+  const tc = d.thought_chain_analysis || {};
+  const md = d.mermaid_descriptions || {};
+  const feynman = d.feynman_explanation || {};
 
   const repoName = evidence.meta?.full_name || evidence.target?.repo || 'unknown';
+
+  /**
+   * 安全地将值转为可读文本，避免 raw JSON 泄漏到用户卡片。
+   * - 对象/数组 → 递归格式化为可读 Markdown
+   * - 字符串 → 直接返回
+   * - 其他 → String()
+   */
+  function toReadableText(val, indent = '') {
+    if (val == null || val === '') return '（未分析）';
+    if (typeof val === 'string') return val;
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    if (Array.isArray(val)) {
+      if (val.length === 0) return '（无）';
+      return val.map((item) => {
+        if (typeof item === 'string') return `${indent}- ${item}`;
+        if (typeof item === 'object' && item !== null) {
+          // 对象数组：取 name + explanation 等字段组合
+          const name = item.name || item.title || item.topic || '';
+          const desc = item.explanation || item.meaning || item.description || item.why || item.value || '';
+          if (name && desc) return `${indent}- **${name}**：${desc}`;
+          if (name) return `${indent}- **${name}**`;
+          return `${indent}- ${toReadableText(item, indent + '  ')}`;
+        }
+        return `${indent}- ${String(item)}`;
+      }).join('\n');
+    }
+    if (typeof val === 'object') {
+      return Object.entries(val)
+        .map(([k, v]) => `${indent}- **${k}**：${typeof v === 'string' ? v : toReadableText(v, indent + '  ')}`)
+        .join('\n');
+    }
+    return String(val);
+  }
 
   const lines = [
     '---',
@@ -615,6 +673,36 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
       ? p.competing_solutions.map((s) => `- ${s}`).join('\n')
       : '- （未分析）',
     '',
+    '## 思维链路深度分析',
+    '',
+    '### 项目为什么存在',
+    '',
+    tc.problem_why_exists || '（未分析）',
+    '',
+    '### 它如何解决问题',
+    '',
+    tc.how_it_solves || '（未分析）',
+    '',
+    '### 最大痛点',
+    '',
+    tc.biggest_pain_point || '（未分析）',
+    '',
+    '### 工程思想',
+    '',
+    tc.engineering_principle || '（未分析）',
+    '',
+    '### 底层原理',
+    '',
+    tc.underlying_principle || '（未分析）',
+    '',
+    '### 业务链路',
+    '',
+    tc.business_chain || '（未分析）',
+    '',
+    '### 推理链路',
+    '',
+    tc.thought_chain || '（未分析）',
+    '',
     '## 工程约束',
     '',
     `| 约束维度 | 描述 |`,
@@ -631,12 +719,26 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
     '',
     '## 使用的工程组件',
     '',
-    '| 组件 | 类别 | 解决的问题 | 证据 | 可迁移 |',
-    '|---|---|---|---|---|',
+    '| 组件 | 类别 | 角色 | 为什么需要 | 证据 | 可迁移 |',
+    '|---|---|---|---|---|---|',
     ...components.map((comp) =>
-      `| ${comp.name} | ${comp.category || 'unknown'} | ${comp.why_needed || '（未分析）'} | ${comp.evidence || '（无）'} | ${comp.transferable_to_personal_os ? '✓' : '✗'} |`
+      `| ${comp.name} | ${comp.category || 'unknown'} | ${comp.role || '（未分析）'} | ${comp.why_needed || '（未分析）'} | ${comp.evidence || '（无）'} | ${comp.transferable_to_personal_os ? '✓' : '✗'} |`
     ),
-    components.length === 0 ? '| （未检测到） | - | - | - | - |' : '',
+    components.length === 0 ? '| （未检测到） | - | - | - | - | - |' : '',
+    '',
+    '### 组件详情',
+    '',
+    ...components.map((comp) => [
+      `#### ${comp.name}`,
+      '',
+      `- **类别**：${comp.category || 'unknown'}`,
+      `- **角色**：${comp.role || '（未分析）'}`,
+      `- **为什么需要**：${comp.why_needed || '（未分析）'}`,
+      `- **证据**：${comp.evidence || '（无）'}`,
+      `- **替代方案**：${(comp.alternatives || []).length > 0 ? comp.alternatives.join('、') : '（无）'}`,
+      `- **可迁移到 Personal OS**：${comp.transferable_to_personal_os ? '是' : '否'}`,
+      ''
+    ].join('\n')),
     '',
     '## 架构流程',
     '',
@@ -652,10 +754,27 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
     '### 存储方案',
     (flow.storage || []).length > 0 ? flow.storage.map((s) => `- ${s}`).join('\n') : '- （未分析）',
     '',
+    '### 适配器/胶水层',
+    (flow.adapters || []).length > 0 ? flow.adapters.map((a) => `- ${a}`).join('\n') : '- （未分析）',
+    '',
+    '### 输出',
+    (flow.outputs || []).length > 0 ? flow.outputs.map((o) => `- ${o}`).join('\n') : '- （未分析）',
+    '',
+    '### 可观测性',
+    (flow.observability || []).length > 0 ? flow.observability.map((o) => `- ${o}`).join('\n') : '- （未分析）',
+    '',
     '### 失败模式',
     (flow.failure_modes || []).length > 0 ? flow.failure_modes.map((f) => `- ${f}`).join('\n') : '- （未分析）',
     '',
-    '## 核心执行链路',
+    '## 核心执行链路（可视化）',
+    '',
+    '### 问题 → 组件 DAG',
+    '',
+    '```mermaid',
+    mermaid.problem_to_components_dag || 'flowchart TD\n  P[真实问题] --> C1[工程组件1]\n  P --> C2[工程组件2]\n  C1 --> F[核心流程]\n  C2 --> F\n  F --> V[可验证结果]\n  V --> K[知识库沉淀]',
+    '```',
+    '',
+    md.problem_to_components_dag ? `> **图说明**：${md.problem_to_components_dag}` : '> **图说明**：展示从真实工程问题到具体组件的映射关系，帮助理解问题如何被分解。',
     '',
     '### 组件 DAG',
     '',
@@ -663,17 +782,47 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
     mermaid.component_dag || 'flowchart TD\n  Repo --> Analysis["需要 LLM 分析"]',
     '```',
     '',
+    md.component_dag ? `> **图说明**：${md.component_dag}` : '> **图说明**：展示组件之间的依赖和调用关系。',
+    '',
     '### 运行时序列',
     '',
     '```mermaid',
     mermaid.runtime_sequence || 'sequenceDiagram\n  participant R as Repo\n  R->>R: （未生成）',
     '```',
     '',
+    md.runtime_sequence ? `> **图说明**：${md.runtime_sequence}` : '> **图说明**：展示核心运行时的调用时序。',
+    '',
     '### 数据流',
     '',
     '```mermaid',
     mermaid.data_flow || 'flowchart LR\n  Input --> Unknown["需要 LLM 分析"]',
     '```',
+    '',
+    md.data_flow ? `> **图说明**：${md.data_flow}` : '> **图说明**：展示数据在系统中的流转路径和依赖关系。',
+    '',
+    '### 验证步骤 DAG（执行顺序依赖）',
+    '',
+    '```mermaid',
+    mermaid.verification_dag || 'flowchart TD\n  S1[编译通过] --> S2[单元测试]\n  S2 --> S3[集成测试]\n  S2 --> S4[静态分析]\n  S3 --> S5[验收测试]\n  S4 --> S5\n  S5 --> S6[部署检查]',
+    '```',
+    '',
+    md.verification_dag ? `> **图说明**：${md.verification_dag}` : '> **图说明**：展示验证步骤的执行顺序依赖，标注哪些步骤可并行、哪些是关键路径。这是工程验收的核心依据。',
+    '',
+    '### 集成关系图（外部组件旁路）',
+    '',
+    '```mermaid',
+    mermaid.integration_mapping_dag || 'flowchart TD\n  Core[核心系统] --> Ext1[外部依赖1]\n  Core --> Ext2[外部依赖2]\n  Ext1 -.-> Alt1[替代方案1]\n  Ext2 -.-> Alt2[替代方案2]',
+    '```',
+    '',
+    md.integration_mapping_dag ? `> **图说明**：${md.integration_mapping_dag}` : '> **图说明**：展示外部组件/依赖的集成关系，虚线标注旁路和替代路径。',
+    '',
+    '### 思维导图',
+    '',
+    '```mermaid',
+    mermaid.mindmap || `mindmap\n  root((${safeMermaidLabel(repoName)}))\n    核心问题\n      为什么存在\n      解决什么\n    工程思想\n      设计原则\n      架构模式\n    关键决策\n      技术选型\n      权衡取舍\n    底层原理\n      理论基础\n      核心机制`,
+    '```',
+    '',
+    md.mindmap ? `> **图说明**：${md.mindmap}` : '> **图说明**：以项目为中心的思维导图，覆盖核心问题、工程思想、关键决策和底层原理。',
     '',
     '## 工程思想',
     '',
@@ -688,6 +837,20 @@ function renderEngineeringDecompositionCard(decomposition, evidence, resultMeta)
         ''
       ].join('\n'))
       : ['（未分析）', '']),
+    '',
+    '## 费曼解释',
+    '',
+    '### 简短版',
+    '',
+    feynman.short_version || '（未分析）',
+    '',
+    '### Java 后端类比',
+    '',
+    feynman.java_backend_analogy || '（未分析）',
+    '',
+    '### 可执行练习',
+    '',
+    feynman.practice_action || '（未分析）',
     '',
     '## 对 AegisFlow Personal OS 的可迁移价值',
     '',

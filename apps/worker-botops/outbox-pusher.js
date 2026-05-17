@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { normalizePlatform } = require('./inbox-router');
 
 const ROOT = path.resolve(__dirname, '../..');
 const OUTBOX_DIR = path.join(ROOT, 'runtime', 'botops', 'outbox');
@@ -84,7 +85,7 @@ function ageMinutes(entry, nowMs = Date.now()) {
  * @param {string} opts.date - 日期 YYYY-MM-DD，默认当天
  */
 function pushToOutbox(opts = {}) {
-  const platform = String(opts.platform || 'wechat');
+  const platform = normalizePlatform(opts.platform || 'wechat');
   const channelId = String(opts.channelId || '');
   const text = String(opts.text || '').slice(0, 2000);
   const imageUrl = String(opts.imageUrl || '').slice(0, 2000);
@@ -181,8 +182,11 @@ function pushDecompositionSummary(item, channelId, platform = 'wechat') {
   const thoughtCount = item.thoughtsDetected != null ? item.thoughtsDetected : '?';
   const shareUrl = cardPublicUrl(item.cardPath);
 
-  // 读取 card 文件提取一句话判断
+  // 读取 card 文件提取一句话判断和更多信息
   let oneLiner = '';
+  let realProblem = '';
+  let engineeringPrinciple = '';
+  let diagramCount = 0;
   if (item.cardPath) {
     try {
       const cardAbsPath = path.resolve(ROOT, item.cardPath);
@@ -197,6 +201,19 @@ function pushDecompositionSummary(item, channelId, platform = 'wechat') {
           if (oneLinerMatch) {
             oneLiner = oneLinerMatch[1].trim().slice(0, 200);
           }
+          // 提取真实工程问题
+          const realProblemMatch = body.match(/### 真实工程问题\s*\n\n([^\n#]+)/);
+          if (realProblemMatch) {
+            realProblem = realProblemMatch[1].trim().slice(0, 200);
+          }
+          // 提取工程思想
+          const principleMatch = body.match(/### 工程思想\s*\n\n([^\n#]+)/);
+          if (principleMatch) {
+            engineeringPrinciple = principleMatch[1].trim().slice(0, 200);
+          }
+          // 统计 mermaid 图数量
+          const mermaidBlocks = body.match(/```mermaid/g);
+          diagramCount = mermaidBlocks ? mermaidBlocks.length : 0;
           // 提取表面问题
           const surfaceMatch = body.match(/### 表面问题\s*\n\n([^\n#]+)/);
           if (surfaceMatch && !oneLiner) {
@@ -211,10 +228,16 @@ function pushDecompositionSummary(item, channelId, platform = 'wechat') {
 
   const lines = [
     `🔍 工程拆解完成：${repoName}`,
-    `模式：${analysisLabel} | 工程组件：${compCount} | 工程思想：${thoughtCount}`
+    `模式：${analysisLabel} | 组件：${compCount} | 思想：${thoughtCount} | 图：${diagramCount}`
   ];
   if (oneLiner) {
     lines.push(`📝 ${oneLiner}`);
+  }
+  if (realProblem) {
+    lines.push(`🎯 真实问题：${realProblem}`);
+  }
+  if (engineeringPrinciple) {
+    lines.push(`💡 工程思想：${engineeringPrinciple}`);
   }
   if (item.cardPath) {
     lines.push(`📄 ${item.cardPath}`);
@@ -302,6 +325,7 @@ function extractDiagramsFromCard(cardPath) {
       else if (code.startsWith('classDiagram')) type = 'class';
       else if (code.startsWith('stateDiagram')) type = 'state';
       else if (code.startsWith('gantt')) type = 'gantt';
+      else if (code.startsWith('mindmap')) type = 'mindmap';
 
       diagrams.push({ type, title, code });
     }
@@ -338,11 +362,12 @@ function pushDiagramCard(item, channelId, platform = 'wechat') {
 
   const entries = [];
   const typeLabels = {
-    flowchart: '组件 DAG',
+    flowchart: 'DAG',
     sequence: '运行时序列',
     state: '状态机',
     class: '类图',
-    gantt: '甘特图'
+    gantt: '甘特图',
+    mindmap: '思维导图'
   };
 
   for (const d of diagrams) {

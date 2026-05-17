@@ -19,6 +19,19 @@ function safeSegment(value, fallback = 'manual') {
   return clean || fallback;
 }
 
+function normalizePlatform(platform, fallback = 'wechat') {
+  if (platform && typeof platform === 'object') {
+    return normalizePlatform(platform.name || platform.id || platform.platform || '', fallback);
+  }
+  const clean = String(platform || fallback || 'wechat').trim().toLowerCase();
+  const metaMatch = clean.match(/name=['"]([a-z0-9_-]+)['"]/);
+  if (metaMatch) return normalizePlatform(metaMatch[1], fallback);
+  if (clean === 'tg' || clean.includes('telegram')) return 'telegram';
+  if (clean.includes('feishu') || clean.includes('lark')) return 'feishu';
+  if (clean.includes('wechat') || clean.includes('weixin') || clean.includes('gewechat')) return 'wechat';
+  return safeSegment(clean, fallback);
+}
+
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
@@ -61,7 +74,7 @@ function listJsonlRecords(dir, limit = 40) {
 }
 
 function botopsPaths(root, platform = 'manual', timestamp = nowIso()) {
-  const cleanPlatform = safeSegment(platform);
+  const cleanPlatform = normalizePlatform(platform, 'manual');
   const day = dateKey(timestamp);
   return {
     cleanPlatform,
@@ -76,7 +89,7 @@ function botopsPaths(root, platform = 'manual', timestamp = nowIso()) {
 }
 
 function normalizeBotInboxEvent(payload = {}) {
-  const platform = safeSegment(payload.platform || payload.source || 'manual');
+  const platform = normalizePlatform(payload.platform || payload.source || 'manual');
   const extracted = extractMessage(payload);
   const timestamp = payload.raw?.timestamp || payload.timestamp || nowIso();
   const eventId = String(payload.id || payload.eventId || payload.messageId || `bot_evt_${dateKey(timestamp).replace(/-/g, '')}_${crypto.randomUUID()}`).trim();
@@ -218,7 +231,7 @@ function handleInbox(root, payload = {}) {
 }
 
 function recordCommand(root, route, payload = {}, result = {}) {
-  const platform = safeSegment(payload.platform || payload.source || 'manual');
+  const platform = normalizePlatform(payload.platform || payload.source || 'manual');
   const paths = botopsPaths(root, platform);
   const entry = {
     id: `cmd_${crypto.randomUUID()}`,
@@ -265,7 +278,7 @@ function handleCommand(root, payload = {}) {
 
 function listInbox(root, options = {}) {
   const limit = Math.max(1, Math.min(200, Number(options.limit || 50)));
-  const platform = safeSegment(options.platform || '');
+  const platform = normalizePlatform(options.platform || '', '');
   const base = platform
     ? path.join(root, 'knowledge', 'inbox', 'channels', platform)
     : path.join(root, 'knowledge', 'inbox', 'channels');
@@ -301,5 +314,6 @@ module.exports = {
   recordCommand,
   recordError,
   normalizeBotInboxEvent,
+  normalizePlatform,
   extractedItemsForEvent
 };

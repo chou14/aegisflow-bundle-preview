@@ -380,7 +380,7 @@ class PersonalOSBridge(Star):
     async def _setup_outbox_poller(self):
         """AstrBot 启动后注册 outbox 轮询任务。"""
         cfg = self._personal_os()
-        if cfg.get("dry_run", True):
+        if cfg.get("dry_run", False):
             self._trace("outbox.poller.disabled", reason="dry_run")
             return
         if self._outbox_task and not self._outbox_task.done():
@@ -480,7 +480,7 @@ class PersonalOSBridge(Star):
     async def _poll_outbox(self):
         """轮询 Personal OS outbox，将未递送消息推送到配置的平台。"""
         cfg = self._personal_os()
-        if cfg.get("dry_run", True):
+        if cfg.get("dry_run", False):
             return
         if not hasattr(self.context, 'platform_manager'):
             return

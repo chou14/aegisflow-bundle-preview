@@ -21,12 +21,16 @@
 4. 每个工程组件必须包含 evidence，证据要指向具体文件、目录、依赖或 README/docs 片段。
 5. 至少输出 8 个 engineering_components。
 6. 至少输出 6 条 engineering_thoughts。
-7. 必须输出 3 张 Mermaid 图：component_dag、runtime_sequence、data_flow。
-8. codex_deep_read.files_to_read 至少 5 个，优先给相对路径。
-9. 禁止出现“需要 LLM 分析”“未分析”“待补充”“fallback”等占位词。
-10. 不能确定的判断写入 uncertainty，并说明还需要什么证据。
-11. 不把相关性写成因果。推断必须标明“推测”。
-12. 如果项目质量低，也必须说清楚低在哪里，而不是强行夸。
+7. 必须输出 7 张 Mermaid 图：component_dag、runtime_sequence、data_flow、problem_to_components_dag、verification_dag、integration_mapping_dag、mindmap。
+7a. verification_dag 是最重要的图——必须展示验证步骤的执行顺序依赖，标注哪些步骤可并行、哪些是关键路径。
+7b. mindmap 必须覆盖：核心问题、工程思想、关键决策、底层原理，中心节点是项目名称。
+7c. 每张图必须附图说明（在 mermaid 对象外用自然语言解释图所表达的关系和可迁移价值）。
+8. thought_chain_analysis 必须深入分析：项目为什么存在、怎么解决、最大痛点、工程思想、底层原理、业务链路、推理链路。不能只写一句话，每项至少 50 字。
+9. codex_deep_read.files_to_read 至少 5 个，优先给相对路径。
+10. 禁止出现"需要 LLM 分析""未分析""待补充""fallback"等占位词。
+11. 不能确定的判断写入 uncertainty，并说明还需要什么证据。
+12. 不把相关性写成因果。推断必须标明"推测"。
+13. 如果项目质量低，也必须说清楚低在哪里，而不是强行夸。
 
 ## 组件类别词典
 
@@ -125,7 +129,29 @@ engineering_components[*].category 只能从以下值中选择：
   "mermaid": {
     "component_dag": "flowchart TD ...",
     "runtime_sequence": "sequenceDiagram ...",
-    "data_flow": "flowchart LR ..."
+    "data_flow": "flowchart LR ...",
+    "problem_to_components_dag": "flowchart TD ...（问题→组件映射，展示真实工程问题如何分解到具体组件）",
+    "verification_dag": "flowchart TD ...（验证步骤依赖图，展示执行顺序和前置条件，标注哪些步骤可并行）",
+    "integration_mapping_dag": "flowchart TD ...（外部组件/依赖的集成关系，标注旁路和替代路径）",
+    "mindmap": "mindmap ...（思维导图：核心问题、工程思想、关键决策、底层原理）"
+  },
+  "thought_chain_analysis": {
+    "problem_why_exists": "这个项目为什么存在？它要解决的根本矛盾是什么？",
+    "how_it_solves": "它用什么方式解决？核心机制是什么？",
+    "biggest_pain_point": "实现过程中最大的痛点是什么？为什么难？",
+    "engineering_principle": "背后的工程思想是什么？（如：关注点分离、控制反转、事件驱动、CQRS、微内核等）",
+    "underlying_principle": "底层原理是什么？（如：CAP 定理、信息论、图论、状态机理论等）",
+    "business_chain": "从用户需求到技术实现的业务链路（需求→场景→方案→实现→验证）",
+    "thought_chain": "推理链路：问题识别→约束分析→方案选型→架构决策→实现策略→验证闭环"
+  },
+  "mermaid_descriptions": {
+    "component_dag": "组件 DAG 说明",
+    "runtime_sequence": "运行时序列说明",
+    "data_flow": "数据流说明",
+    "problem_to_components_dag": "问题到组件映射说明",
+    "verification_dag": "验证步骤依赖说明",
+    "integration_mapping_dag": "集成关系说明",
+    "mindmap": "思维导图说明"
   },
   "feynman_explanation": {
     "short_version": "300 字以内讲清楚",

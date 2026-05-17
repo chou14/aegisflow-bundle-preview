@@ -61,7 +61,7 @@ function loadConfig(root) {
  * @param {string} [options.learningGoal] - 学习目标
  * @returns {object} 拆解结果
  */
-function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal }) {
+async function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal }) {
   const config = loadConfig(root);
   const textsDir = path.join(root, 'runtime', 'book-digest', 'texts');
   ensureDir(textsDir);
@@ -70,27 +70,35 @@ function digestBook({ root, filePath, title, bookId, promptOverride, learningGoa
   let inputForSpine = filePath;
   let preprocessingDone = false;
 
-  // 阶段 1：PDF 预处理（本地 pdftotext 提取）
+  // 阶段 1：PDF 预处理（pdfplumber → pdftotext → literal scan）
+  //   如果已存在提取好的 .txt 文件，跳过预处理
   if (ext === '.pdf') {
-    logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', extra: { from: 'pdf' } });
-    const result = pdfPreprocessor.preprocessPdf({
-      root,
-      inputPath: filePath,
-      outputDir: textsDir,
-      config: config.spinedigest || config.pdf_craft || {}
-    });
-    inputForSpine = result.epubPath; // 本地模式返回 .txt 路径
-    preprocessingDone = true;
+    const txtCandidate = path.join(textsDir, `${path.basename(filePath, '.pdf')}.txt`);
+    if (fs.existsSync(txtCandidate) && fs.statSync(txtCandidate).size > 500) {
+      logger.log({ root, op: 'preprocess.skip', bookId, status: 'ok', extra: { reason: 'txt_exists', path: txtCandidate } });
+      inputForSpine = txtCandidate;
+      preprocessingDone = true;
+    } else {
+      logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', extra: { from: 'pdf' } });
+      const result = pdfPreprocessor.preprocessPdf({
+        root,
+        inputPath: filePath,
+        outputDir: textsDir,
+        config: config.spinedigest || config.pdf_craft || {}
+      });
+      inputForSpine = result.epubPath; // 本地模式返回 .txt 路径
+      preprocessingDone = true;
+    }
   } else if (ext === '.txt' || ext === '.md') {
     // 非 PDF 文件直接作为 SpineDigest 输入
     inputForSpine = filePath;
   }
 
-  // 阶段 2：SpineDigest 拆解
+  // 阶段 2：SpineDigest 拆解（带 LLM 深度拆解）
   const prompt = loadSpinePrompt(root, promptOverride);
   logger.log({ root, op: 'spine.digest.start', bookId, status: 'ok' });
 
-  const spineResult = spineRunner.runSpineDigest({
+  const spineResult = await spineRunner.runSpineDigest({
     root,
     inputPath: inputForSpine,
     outputDir: textsDir,
@@ -201,6 +209,18 @@ function digestBook({ root, filePath, title, bookId, promptOverride, learningGoa
 }
 
 /**
+ * 从上传目录获取实际文件名（不带扩展名），用于匹配产物。
+ */
+function getBookBasename(root, bookId) {
+  const uploadDir = path.join(root, 'runtime', 'book-digest', 'uploads', bookId);
+  if (!fs.existsSync(uploadDir)) return null;
+  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  if (!mainFile) return null;
+  return path.basename(mainFile, path.extname(mainFile));
+}
+
+/**
  * 查询指定书籍的拆解状态。
  * 通过检查 runtime 目录中的文件存在性推断状态。
  */
@@ -218,14 +238,43 @@ function getStatus(root, bookId) {
     return { bookId, status: 'uploaded_empty' };
   }
 
-  // 检查是否有 .sdpub
-  const sdpubFile = fs.readdirSync(textsDir).find((f) => f.startsWith(bookId) && f.endsWith('.sdpub'));
+  // 获取实际文件名用于匹配产物（sdpub 文件名基于原始 PDF 文件名，不是 uploadId）
+  const basename = getBookBasename(root, bookId);
+  const matchPrefix = basename || bookId;
+
+  // 检查是否有 .sdpub（拆解完成）
+  const sdpubFile = fs.existsSync(textsDir) && fs.readdirSync(textsDir).find(
+    (f) => (f.startsWith(bookId) || (basename && f.startsWith(basename))) && f.endsWith('.sdpub')
+  );
   if (sdpubFile) {
     return { bookId, status: 'digested', sdpubPath: path.relative(root, path.join(textsDir, sdpubFile)) };
   }
 
+  // 检查文本提取已完成，等待 LLM 拆解
+  if (fs.existsSync(textsDir)) {
+    const txtFile = fs.readdirSync(textsDir).find(
+      (f) => (f.startsWith(bookId) || (basename && f.startsWith(basename))) && /\.(txt|md)$/i.test(f)
+    );
+    if (txtFile) {
+      const txtPath = path.join(textsDir, txtFile);
+      const txtStat = fs.statSync(txtPath);
+      if (txtStat.size > 500) {
+        // 文本已提取但尚未拆解 → ready 状态
+        return {
+          bookId,
+          status: 'ready',
+          textPath: path.relative(root, txtPath),
+          textSize: txtStat.size,
+          message: '文本已提取，等待 LLM 深度拆解'
+        };
+      }
+    }
+  }
+
   // 检查是否有 EPUB（预处理完成）
-  const epubFile = fs.readdirSync(textsDir).find((f) => f.startsWith(bookId) && f.endsWith('.epub'));
+  const epubFile = fs.existsSync(textsDir) && fs.readdirSync(textsDir).find(
+    (f) => (f.startsWith(bookId) || (basename && f.startsWith(basename))) && f.endsWith('.epub')
+  );
   if (epubFile) {
     return { bookId, status: 'preprocessed' };
   }

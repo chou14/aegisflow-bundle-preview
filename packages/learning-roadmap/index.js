@@ -28,8 +28,17 @@ function readJson(filePath, fallback) {
 }
 
 function writeText(filePath, value) {
-  ensureDir(path.dirname(filePath));
-  fs.writeFileSync(filePath, value.endsWith('\n') ? value : `${value}\n`);
+  try {
+    ensureDir(path.dirname(filePath));
+    fs.writeFileSync(filePath, value.endsWith('\n') ? value : `${value}\n`);
+  } catch (e) {
+    if (e.code === 'EACCES') {
+      // 权限不足时静默跳过，不崩溃
+      console.warn(`[learning-roadmap] EACCES: cannot write ${filePath}, skipping`);
+    } else {
+      throw e;
+    }
+  }
 }
 
 function relative(root, target) {

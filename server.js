@@ -46,6 +46,8 @@ const DAILY_READING_CARD_DIRS = [
 ];
 const BOOK_UPLOAD_DIR = path.join(ROOT, 'runtime', 'book-digest', 'uploads');
 const BOOK_DIGEST_DIR = path.join(ROOT, 'runtime', 'book-digest');
+// 后台拆解任务追踪器：bookId → { status, startTime, progress, error }
+const digestJobs = new Map();
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
 const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
@@ -229,16 +231,7 @@ function botopsTraceId(prefix = 'botops') {
 }
 
 function normalizeBotPlatform(platform, fallback = 'wechat') {
-  if (platform && typeof platform === 'object') {
-    return normalizeBotPlatform(platform.name || platform.id || platform.platform || '', fallback);
-  }
-  const clean = String(platform || fallback || 'wechat').trim().toLowerCase();
-  const metaMatch = clean.match(/name=['"]([a-z0-9_-]+)['"]/);
-  if (metaMatch) return normalizeBotPlatform(metaMatch[1], fallback);
-  if (clean === 'tg' || clean.includes('telegram')) return 'telegram';
-  if (clean.includes('feishu') || clean.includes('lark')) return 'feishu';
-  if (clean.includes('wechat') || clean.includes('weixin') || clean.includes('gewechat')) return 'wechat';
-  return clean.replace(/[^a-z0-9_-].*$/, '') || fallback || 'wechat';
+  return botopsWorker.normalizePlatform(platform, fallback);
 }
 
 function pushBotOutbox(platform, channelId, text, extra = {}) {
@@ -3701,52 +3694,116 @@ app.post('/api/book-digest/start', (req, res) => {
   const title = String(req.body?.title || uploadId).trim();
   const promptOverride = req.body?.promptOverride || null;
   const learningGoal = req.body?.learningGoal || '';
-  try {
-    const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
-    if (!fs.existsSync(uploadDir)) {
-      res.status(404).json({ ok: false, error: 'upload not found', uploadId });
-      return;
-    }
-    const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
-    const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
-    if (!mainFile) {
-      res.status(400).json({ ok: false, error: 'no supported file found in upload directory', uploadId });
-      return;
-    }
-    const filePath = path.join(uploadDir, mainFile);
-    const result = bookDigestWorker.digestBook({
-      root: ROOT,
-      filePath,
-      title,
-      bookId: uploadId,
-      promptOverride,
-      learningGoal
-    });
-    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
-    res.json(result);
-  } catch (error) {
-    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, title }, error);
-    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId, uploadId });
+
+  // 参数校验
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+  if (!fs.existsSync(uploadDir)) {
+    res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+    return;
   }
+  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  if (!mainFile) {
+    res.status(400).json({ ok: false, error: 'no supported file found in upload directory', uploadId });
+    return;
+  }
+
+  // 如果已有任务在运行，返回当前状态
+  if (digestJobs.has(uploadId)) {
+    const job = digestJobs.get(uploadId);
+    if (job.status === 'processing') {
+      res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+      return;
+    }
+  }
+
+  // 立即返回 "processing"，后台执行拆解（不阻塞 HTTP 响应）
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', bookId: uploadId, title };
+  digestJobs.set(uploadId, job);
+
+  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+
+  // 后台异步执行（不 await，不阻塞）
+  const filePath = path.join(uploadDir, mainFile);
+  bookDigestWorker.digestBook({
+    root: ROOT,
+    filePath,
+    title,
+    bookId: uploadId,
+    promptOverride,
+    learningGoal
+  }).then((result) => {
+    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
+    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    // 10 分钟后清理
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  }).catch((error) => {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, title }, error);
+    digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
+    // 10 分钟后清理
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  });
 });
 
 app.get('/api/book-digest/status/:id', (req, res) => {
   const bookId = safeUploadId(req.params.id);
+  // 优先检查后台任务
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    res.json({ ok: true, bookId, status: job.status, progress: job.progress, error: job.error, startTime: job.startTime });
+    return;
+  }
   const status = bookDigestWorker.getStatus(ROOT, bookId);
   res.json({ ok: true, ...status });
 });
 
+app.get('/api/book-digest/progress/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  if (!digestJobs.has(bookId)) {
+    // 任务不在运行中，检查最终状态
+    const status = bookDigestWorker.getStatus(ROOT, bookId);
+    res.json({ ok: true, bookId, ...status, message: status.status === 'digested' ? '拆解已完成' : '无运行中的任务' });
+    return;
+  }
+  const job = digestJobs.get(bookId);
+  res.json({
+    ok: true,
+    bookId,
+    status: job.status,
+    progress: job.progress,
+    startTime: job.startTime,
+    elapsedSec: ((Date.now() - job.startTime) / 1000).toFixed(0),
+    error: job.error || null
+  });
+});
+
 app.get('/api/book-digest/result/:id', (req, res) => {
   const bookId = safeUploadId(req.params.id);
+  // 优先检查后台任务状态
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    if (job.status === 'processing') {
+      res.json({ ok: true, bookId, status: 'processing', progress: job.progress, message: 'LLM 深度拆解进行中...' });
+      return;
+    }
+    if (job.status === 'failed') {
+      res.json({ ok: false, bookId, status: 'failed', error: job.error, diagnosticId: job.diagnosticId });
+      return;
+    }
+  }
   const status = bookDigestWorker.getStatus(ROOT, bookId);
   if (status.status !== 'digested') {
-    res.json({ ok: true, bookId, status: status.status, message: '书籍尚未完成拆解' });
+    res.json({ ok: true, bookId, status: status.status, message: status.message || '书籍尚未完成拆解' });
     return;
   }
   // 读取 mermaid bundle
   const bookDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
-  const mermaidFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-mermaid.md'));
-  const dagFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-curriculum-dag.json'));
+  let mermaidFiles = [];
+  let dagFiles = [];
+  if (fs.existsSync(bookDir)) {
+    mermaidFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-mermaid.md'));
+    dagFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-curriculum-dag.json'));
+  }
   const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
   let feynmanCards = [];
   if (fs.existsSync(feynmanDir)) {
@@ -3771,39 +3828,61 @@ app.get('/api/book-digest/list', (_req, res) => {
 app.post('/api/book-digest/re-digest/:id', (req, res) => {
   const uploadId = safeUploadId(req.params.id);
   const promptOverride = req.body?.promptOverride || null;
-  try {
-    const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
-    if (!fs.existsSync(uploadDir)) {
-      res.status(404).json({ ok: false, error: 'upload not found', uploadId });
-      return;
-    }
-    const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
-    const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
-    if (!mainFile) {
-      res.status(400).json({ ok: false, error: 'no supported file found', uploadId });
-      return;
-    }
-    // 清除旧产物
-    const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
-    if (fs.existsSync(textsDir)) {
-      const oldFiles = fs.readdirSync(textsDir).filter((f) => f.startsWith(uploadId));
-      for (const f of oldFiles) fs.unlinkSync(path.join(textsDir, f));
-    }
-    const filePath = path.join(uploadDir, mainFile);
-    const result = bookDigestWorker.digestBook({
-      root: ROOT,
-      filePath,
-      title: req.body?.title || uploadId,
-      bookId: uploadId,
-      promptOverride,
-      learningGoal: req.body?.learningGoal || ''
-    });
-    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
-    res.json(result);
-  } catch (error) {
-    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId }, error);
-    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId, uploadId });
+  const title = req.body?.title || uploadId;
+
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+  if (!fs.existsSync(uploadDir)) {
+    res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+    return;
   }
+  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  if (!mainFile) {
+    res.status(400).json({ ok: false, error: 'no supported file found', uploadId });
+    return;
+  }
+
+  // 如果已有任务在运行，返回当前状态
+  if (digestJobs.has(uploadId) && digestJobs.get(uploadId).status === 'processing') {
+    const job = digestJobs.get(uploadId);
+    res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+    return;
+  }
+
+  // 清除旧产物
+  const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+  if (fs.existsSync(textsDir)) {
+    for (const f of fs.readdirSync(textsDir)) {
+      if (f === path.basename(mainFile) + '.txt') continue; // 保留已提取的文本
+      const basename = path.basename(mainFile, path.extname(mainFile));
+      if (f.startsWith(basename) || f.startsWith(uploadId)) {
+        try { fs.unlinkSync(path.join(textsDir, f)); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  // 后台执行
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', bookId: uploadId, title };
+  digestJobs.set(uploadId, job);
+  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '重新拆解已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+
+  const filePath = path.join(uploadDir, mainFile);
+  bookDigestWorker.digestBook({
+    root: ROOT,
+    filePath,
+    title,
+    bookId: uploadId,
+    promptOverride,
+    learningGoal: req.body?.learningGoal || ''
+  }).then((result) => {
+    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
+    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  }).catch((error) => {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId }, error);
+    digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  });
 });
 
 app.get('/api/personal-os/sources', (_req, res) => {

@@ -1,6 +1,7 @@
 /**
  * 从 chunks/summaries 填充费曼知识卡模板。
  * 每个核心概念生成一张知识卡，写入 knowledge/daily-reading/feynman/。
+ * 改进：利用 LLM 深度拆解结果，生成真正有深度的费曼卡片。
  */
 'use strict';
 
@@ -40,11 +41,14 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
     const cardId = `feynman_${bookId}_${i}`;
     const date = new Date().toISOString().slice(0, 10);
 
-    // 从 summary 中提取对抗式总结内容
+    // 从 LLM 深度拆解结果中提取内容
+    const coreConcepts = summary.core_concepts || [];
+    const feynmanRetelling = summary.feynman_retelling || '';
     const coreSummary = summary.summary || summary.adversarial_summary || '';
     const blindSpots = summary.blind_spots || summary.blindSpots || [];
     const analogies = summary.analogies || summary.life_analogy || [];
     const questions = summary.practice_questions || summary.questions || [];
+    const knowledgeConnections = summary.knowledge_connections || [];
 
     const frontmatter = [
       '---',
@@ -58,36 +62,77 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
       '---'
     ].join('\n');
 
+    // 构建核心概念部分
+    let coreConceptsSection = '';
+    if (coreConcepts.length > 0 && coreConcepts[0]?.name) {
+      coreConceptsSection = coreConcepts.map(c => `**${c.name}**：${c.explanation || '详见原文'}`).join('\n\n');
+    } else {
+      coreConceptsSection = coreSummary || '待补充：对抗式总结未产出核心概念摘要。';
+    }
+
+    // 构建费曼复述部分
+    let feynmanSection = '';
+    if (feynmanRetelling) {
+      feynmanSection = feynmanRetelling;
+    } else if (coreSummary) {
+      feynmanSection = `用最简单的话说：${coreSummary}`;
+    } else {
+      feynmanSection = '待补充：需要手动补充费曼复述。';
+    }
+
+    // 构建生活类比部分
+    let analogiesSection = '';
+    if (Array.isArray(analogies) && analogies.length > 0) {
+      analogiesSection = analogies.map(a => `- ${a}`).join('\n');
+    } else {
+      analogiesSection = '- 待补充：需要手动补充生活类比。';
+    }
+
+    // 构建盲点检查部分
+    let blindSpotsSection = '';
+    if (Array.isArray(blindSpots) && blindSpots.length > 0) {
+      blindSpotsSection = blindSpots.map(b => `- ${b}`).join('\n');
+    } else {
+      blindSpotsSection = '- 待补充：需要手动检查盲点。';
+    }
+
+    // 构建练习题部分
+    let questionsSection = '';
+    if (Array.isArray(questions) && questions.length > 0) {
+      questionsSection = questions.map(q => `- ${q}`).join('\n');
+    } else {
+      questionsSection = '- 待补充：需要手动设计练习题。';
+    }
+
+    // 构建知识关联部分
+    let connectionsSection = '';
+    if (Array.isArray(knowledgeConnections) && knowledgeConnections.length > 0) {
+      connectionsSection = knowledgeConnections.map(c => `- ${c}`).join('\n');
+    }
+
     const body = [
       `# 知识链：${chunkTitle}`,
       '',
       '## 核心概念',
       '',
-      coreSummary || '待补充：对抗式总结未产出核心概念摘要。',
+      coreConceptsSection,
       '',
       '## 费曼复述',
       '',
-      coreSummary
-        ? `用最简单的话说：${coreSummary}`
-        : '待补充：需要手动补充费曼复述。',
+      feynmanSection,
       '',
       '## 生活类比',
       '',
-      Array.isArray(analogies) && analogies.length
-        ? analogies.map((a) => `- ${a}`).join('\n')
-        : '- 待补充：需要手动补充生活类比。',
+      analogiesSection,
       '',
       '## 盲点检查',
       '',
-      Array.isArray(blindSpots) && blindSpots.length
-        ? blindSpots.map((b) => `- ${b}`).join('\n')
-        : '- 待补充：需要手动检查盲点。',
+      blindSpotsSection,
       '',
       '## 练习题',
       '',
-      Array.isArray(questions) && questions.length
-        ? questions.map((q) => `- ${q}`).join('\n')
-        : '- 待补充：需要手动设计练习题。',
+      questionsSection,
+      ...(connectionsSection ? ['', '## 知识关联', '', connectionsSection] : []),
       ''
     ].join('\n');
 

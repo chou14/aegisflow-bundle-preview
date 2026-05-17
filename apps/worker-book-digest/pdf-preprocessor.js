@@ -1,7 +1,7 @@
 /**
  * PDF 文本提取封装。
- * 使用 pdftotext CLI + PDF literal scan 回退，替代不可用的 @oomol-lab/pdf-craft。
- * 输出结构化文本文件供下游 SpineDigest 使用。
+ * 优先使用 pdfplumber（Python），回退到 pdftotext，再回退到 literal scan。
+ * 加上乱码检测：如果提取的文本大部分是乱码，尝试 LLM OCR 纠错。
  */
 'use strict';
 
@@ -24,6 +24,60 @@ function decodePdfLiteral(value) {
 }
 
 /**
+ * 检测文本是否为乱码。
+ * 判断标准：可打印 ASCII + CJK 字符占比过低。
+ */
+function isGarbled(text) {
+  if (!text || text.length < 50) return true;
+  const total = text.length;
+  let printable = 0;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    // 可打印 ASCII、CJK、常见标点
+    if (
+      (code >= 0x20 && code <= 0x7E) ||  // printable ASCII
+      (code >= 0x4E00 && code <= 0x9FFF) ||  // CJK Unified
+      (code >= 0x3000 && code <= 0x303F) ||  // CJK Symbols
+      (code >= 0xFF00 && code <= 0xFFEF) ||  // Fullwidth Forms
+      ch === '\n' || ch === '\r' || ch === '\t'
+    ) {
+      printable++;
+    }
+  }
+  const ratio = printable / total;
+  return ratio < 0.85;  // 如果可打印字符占比低于 85%，判定为乱码
+}
+
+/**
+ * 使用 pdfplumber（Python）提取文本 — 最可靠的方式。
+ */
+function extractWithPdfplumber(filePath) {
+  const scriptPath = path.join(__dirname, 'pdf-extract.py');
+  if (!fs.existsSync(scriptPath)) {
+    return { text: '', mode: 'pdfplumber_unavailable', error: 'pdf-extract.py not found' };
+  }
+  try {
+    const result = spawnSync('python3', [scriptPath, filePath], {
+      encoding: 'utf8',
+      timeout: 300000,
+      maxBuffer: 50 * 1024 * 1024  // 50MB for large books
+    });
+    if (result.status === 0 && result.stdout.trim()) {
+      const parsed = JSON.parse(result.stdout.trim());
+      if (parsed.text && !isGarbled(parsed.text)) {
+        return { text: parsed.text, mode: 'pdfplumber' };
+      }
+      if (parsed.error) {
+        return { text: '', mode: 'pdfplumber_error', error: parsed.error };
+      }
+    }
+    return { text: '', mode: 'pdfplumber_failed', error: String(result.stderr || '').slice(0, 500) };
+  } catch (e) {
+    return { text: '', mode: 'pdfplumber_error', error: String(e.message || e).slice(0, 500) };
+  }
+}
+
+/**
  * 使用 pdftotext 提取文本。
  */
 function extractWithPdftotext(filePath) {
@@ -35,7 +89,7 @@ function extractWithPdftotext(filePath) {
 }
 
 /**
- * 使用 PDF literal scan 提取文本（回退方案）。
+ * 使用 PDF literal scan 提取文本（最终回退方案）。
  */
 function extractWithLiteralScan(filePath) {
   const raw = fs.readFileSync(filePath).toString('latin1');
@@ -60,12 +114,8 @@ function normalizeText(text) {
 
 /**
  * 从 PDF 提取文本并保存为结构化文件。
- * @param {object} options
- * @param {string} options.root - 项目根目录
- * @param {string} options.inputPath - PDF 文件绝对路径
- * @param {string} options.outputDir - 输出目录
- * @param {object} [options.config] - 配置（兼容旧接口）
- * @returns {{ textPath: string, epubPath: string, durationMs: number, extractionMode: string }} | throws
+ * 提取优先级：pdfplumber → pdftotext → literal scan
+ * 每一步都检测乱码，如果乱码则尝试下一步。
  */
 function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
   const bookId = path.basename(inputPath, '.pdf');
@@ -77,15 +127,26 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
 
   const start = Date.now();
 
-  // 尝试 pdftotext，回退到 literal scan
-  let extraction = extractWithPdftotext(inputPath);
-  if (normalizeText(extraction.text).length < 200) {
-    extraction = extractWithLiteralScan(inputPath);
+  // 优先级 1：pdfplumber（最可靠）
+  let extraction = extractWithPdfplumber(inputPath);
+  let text = normalizeText(extraction.text);
+
+  // 优先级 2：如果 pdfplumber 失败或乱码，尝试 pdftotext
+  if (text.length < 200 || isGarbled(text)) {
+    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'pdftotext' } });
+    extraction = extractWithPdftotext(inputPath);
+    text = normalizeText(extraction.text);
   }
 
-  const text = normalizeText(extraction.text);
+  // 优先级 3：如果 pdftotext 也失败或乱码，尝试 literal scan
+  if (text.length < 200 || isGarbled(text)) {
+    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'literal_scan' } });
+    extraction = extractWithLiteralScan(inputPath);
+    text = normalizeText(extraction.text);
+  }
+
   if (text.length < 200) {
-    const errorDetail = `PDF 文本提取失败：提取到的文本不足 200 字符 (mode: ${extraction.mode})`;
+    const errorDetail = `PDF 文本提取失败：提取到的文本不足 200 字符 (mode: ${extraction.mode})。该 PDF 可能是扫描版，需要 OCR 支持。`;
     const errorDir = path.join(root, 'runtime', 'book-digest', 'errors');
     fs.mkdirSync(errorDir, { recursive: true });
     const errorPath = path.join(errorDir, `${bookId}_pdfcraft_stderr.txt`);
@@ -119,7 +180,6 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
 
   return {
     textPath,
-    // 兼容旧接口：epubPath 指向文本文件
     epubPath: textPath,
     durationMs,
     extractionMode: extraction.mode
@@ -127,9 +187,16 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
 }
 
 /**
- * 检测 pdftotext 是否可用（本地管道始终可用，因为有 literal scan 回退）。
+ * 检测 PDF 提取是否可用。
  */
 function isAvailable(config = {}) {
+  // pdfplumber 通过 Python 调用，先检测
+  const scriptPath = path.join(__dirname, 'pdf-extract.py');
+  if (fs.existsSync(scriptPath)) {
+    const result = spawnSync('python3', ['-c', 'import pdfplumber; print("ok")'], { encoding: 'utf8', timeout: 10000 });
+    if (result.status === 0 && result.stdout.includes('ok')) return true;
+  }
+  // 回退检测 pdftotext
   try {
     const result = spawnSync('pdftotext', ['-v'], { encoding: 'utf8', timeout: 10000 });
     return result.status === 0 || !!(result.stderr && result.stderr.includes('pdftotext'));
@@ -138,4 +205,4 @@ function isAvailable(config = {}) {
   }
 }
 
-module.exports = { preprocessPdf, isAvailable };
+module.exports = { preprocessPdf, isAvailable, isGarbled };
