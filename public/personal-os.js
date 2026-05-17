@@ -328,8 +328,9 @@ async function renderBookList() {
           <div class="field-hint">${book.sdpubPath ? `sdpub: ${posEscape(book.sdpubPath)}` : posEscape(book.status)}</div>
           <div class="pos-card-actions" style="margin-top:6px;">
             <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(book.bookId)}">查看详情</button>
-            ${book.status === 'uploaded' || book.status === 'preprocessed' ? `<button class="teal-btn compact-btn" type="button" data-action="start-spine-digest" data-book-id="${posEscape(book.bookId)}">SpineDigest 拆解</button>` : ''}
+            ${book.status === 'uploaded' || book.status === 'preprocessed' || book.status === 'ready' ? `<button class="teal-btn compact-btn" type="button" data-action="start-spine-digest" data-book-id="${posEscape(book.bookId)}">SpineDigest 拆解</button>` : ''}
             ${book.status === 'digested' ? `<button class="ghost-btn compact-btn" type="button" data-action="re-digest-book" data-book-id="${posEscape(book.bookId)}">重新拆解</button>` : ''}
+            <button class="ghost-btn compact-btn" style="color:#e74c3c;" type="button" data-action="delete-book" data-book-id="${posEscape(book.bookId)}">删除</button>
           </div>
         </article>
       `).join('')
@@ -427,6 +428,13 @@ async function showBookDetail(bookId) {
       `;
     }
 
+    // 所有书籍都可删除
+    html += `
+      <div style="margin-top:8px;">
+        <button class="ghost-btn compact-btn" style="color:#e74c3c;" type="button" data-action="delete-book" data-book-id="${posEscape(bookId)}">删除此书籍及所有产物</button>
+      </div>
+    `;
+
     html += '</div>';
     container.innerHTML = html;
   } catch (error) {
@@ -475,6 +483,20 @@ async function reDigestBook(bookId) {
     await showBookDetail(bookId);
   } catch (error) {
     if (status) status.innerHTML = `重新拆解失败：${posEscape(String(error.message || error).slice(0, 500))}`;
+  }
+}
+
+async function deleteBook(bookId) {
+  if (!window.confirm(`确认删除书籍 ${bookId}？\n将删除上传文件、拆解结果、费曼卡片等所有产物，此操作不可撤销。`)) return;
+  const status = posQs('book-upload-status');
+  try {
+    const result = await fetchJson(`/api/book-digest/delete/${encodeURIComponent(bookId)}`, { method: 'POST' });
+    if (status) status.innerHTML = `已删除 ${bookId}（${result.deleted?.length || 0} 项产物）`;
+    const detailContainer = posQs('book-detail');
+    if (detailContainer) detailContainer.style.display = 'none';
+    await renderBookList();
+  } catch (error) {
+    if (status) status.innerHTML = `删除失败：${posEscape(String(error.message || error).slice(0, 500))}`;
   }
 }
 
@@ -1667,6 +1689,11 @@ document.addEventListener('click', async (event) => {
   if (action === 're-digest-book') {
     const bookId = actionNode.getAttribute('data-book-id');
     if (bookId) await reDigestBook(bookId);
+    return;
+  }
+  if (action === 'delete-book') {
+    const bookId = actionNode.getAttribute('data-book-id');
+    if (bookId) await deleteBook(bookId);
     return;
   }
   if (action === 'view-feynman-card') {

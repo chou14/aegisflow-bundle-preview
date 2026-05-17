@@ -3701,8 +3701,32 @@ app.post('/api/book-digest/start', (req, res) => {
     res.status(404).json({ ok: false, error: 'upload not found', uploadId });
     return;
   }
-  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
-  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  let files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  let mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+
+  // 如果没有合并后的文件，尝试从 chunks 合并
+  if (!mainFile) {
+    const chunkDir = path.join(uploadDir, 'chunks');
+    if (fs.existsSync(chunkDir)) {
+      const chunkIndexes = fs.readdirSync(chunkDir)
+        .filter((f) => f.endsWith('.part'))
+        .map((f) => Number(f.replace(/\.part$/, '')))
+        .filter((n) => Number.isInteger(n) && n >= 0)
+        .sort((a, b) => a - b);
+      if (chunkIndexes.length > 0) {
+        const fileName = String(req.body?.fileName || `${uploadId}.pdf`).trim();
+        const cleanName = safeName(fileName).replace(/\.pdf$/i, '') || uploadId;
+        const targetPath = path.join(uploadDir, `${cleanName}.pdf`);
+        const buffers = chunkIndexes.map((idx) => fs.readFileSync(path.join(chunkDir, `${idx}.part`)));
+        fs.writeFileSync(targetPath, Buffer.concat(buffers));
+        writePersonalOsDiagnostic('book.digest', 'chunks.auto_combined', { uploadId, chunks: chunkIndexes.length, target: path.relative(ROOT, targetPath) });
+        // 重新扫描
+        files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+        mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+      }
+    }
+  }
+
   if (!mainFile) {
     res.status(400).json({ ok: false, error: 'no supported file found in upload directory', uploadId });
     return;
@@ -3883,6 +3907,84 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
     digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
     setTimeout(() => digestJobs.delete(uploadId), 600000);
   });
+});
+
+/* ---- Book Digest: 删除书籍及所有产物 ---- */
+app.post('/api/book-digest/delete/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  const deleted = [];
+
+  // 不允许删除正在处理的任务
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    if (job.status === 'processing') {
+      res.status(409).json({ ok: false, error: 'book is currently being processed', bookId });
+      return;
+    }
+    digestJobs.delete(bookId);
+    deleted.push('digest_job');
+  }
+
+  // 1. 删除上传目录
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, bookId);
+  if (fs.existsSync(uploadDir)) {
+    fs.rmSync(uploadDir, { recursive: true, force: true });
+    deleted.push('uploads');
+  }
+
+  // 2. 删除 texts 目录中的相关文件（.txt, .sdpub）
+  const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+  if (fs.existsSync(textsDir)) {
+    for (const f of fs.readdirSync(textsDir)) {
+      if (f.startsWith(bookId) || f.includes(bookId)) {
+        fs.rmSync(path.join(textsDir, f), { recursive: true, force: true });
+        deleted.push(`texts/${f}`);
+      }
+    }
+  }
+
+  // 3. 删除 errors 目录中的相关文件
+  const errorsDir = path.join(BOOK_DIGEST_DIR, 'errors');
+  if (fs.existsSync(errorsDir)) {
+    for (const f of fs.readdirSync(errorsDir)) {
+      if (f.startsWith(bookId) || f.includes(bookId)) {
+        fs.rmSync(path.join(errorsDir, f), { force: true });
+        deleted.push(`errors/${f}`);
+      }
+    }
+  }
+
+  // 4. 删除费曼卡片
+  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
+  if (fs.existsSync(feynmanDir)) {
+    for (const f of fs.readdirSync(feynmanDir)) {
+      if (f.includes(bookId)) {
+        fs.rmSync(path.join(feynmanDir, f), { force: true });
+        deleted.push(`feynman/${f}`);
+      }
+    }
+  }
+
+  // 5. 删除 mermaid 图谱
+  const booksDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
+  if (fs.existsSync(booksDir)) {
+    for (const f of fs.readdirSync(booksDir)) {
+      if (f.includes(bookId)) {
+        fs.rmSync(path.join(booksDir, f), { force: true });
+        deleted.push(`books/${f}`);
+      }
+    }
+  }
+
+  // 6. 删除 curriculum DAG
+  const dagPath = path.join(ROOT, 'knowledge', 'daily-reading', 'books', `${bookId}-curriculum-dag.json`);
+  if (fs.existsSync(dagPath)) {
+    fs.rmSync(dagPath, { force: true });
+    deleted.push('curriculum-dag.json');
+  }
+
+  writePersonalOsDiagnostic('book.digest', 'deleted', { bookId, deleted_count: deleted.length, deleted });
+  res.json({ ok: true, bookId, deleted, message: `已删除 ${deleted.length} 项产物` });
 });
 
 app.get('/api/personal-os/sources', (_req, res) => {
