@@ -410,14 +410,16 @@ async function processWithConcurrency(items, concurrency, processor) {
  * 从 chunks 生成 summaries（带 LLM 深度拆解 + 多路并行）。
  * 并发数默认为 6，可在 config 中通过 llm_concurrency 覆盖。
  */
-async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, concurrency = 6) {
+async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, concurrency = 6, onProgress = null) {
   if (!llmConfig) {
     // 无 LLM 配置时，用浅层模板（可并行）
-    return chunks.map((chunk, i) => ({
+    const shallowResults = chunks.map((chunk, i) => ({
       id: `summary_${i}`,
       chunk_id: chunk.id,
       ...generateShallowSummary(chunk)
     }));
+    if (onProgress) onProgress(chunks.length, chunks.length);
+    return shallowResults;
   }
 
   const total = chunks.length;
@@ -451,6 +453,9 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
     const eta = doneCount > 0 ? ((elapsed / doneCount) * (total - doneCount)).toFixed(0) : '?';
     logger.log({ root, op: 'llm.digest_chunk.done', bookId: chunk.id, status: 'ok', extra: { chunk_index: i, progress: `${doneCount}/${total}`, elapsed_sec: elapsed, eta_sec: eta } });
 
+    // 回调进度（供 server.js digestJobs 更新）
+    if (onProgress) onProgress(doneCount, total);
+
     // 单并发时加限速间隔，多并发时依赖 API 网关限速
     if (concurrency === 1 && i < total - 1) {
       await new Promise(resolve => setTimeout(resolve, 1500));
@@ -471,7 +476,7 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
 /**
  * 本地 SpineDigest：从文本生成 .sdpub 归档（带 LLM 深度拆解）。
  */
-async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {} }) {
+async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {}, onProgress = null }) {
   const ext = path.extname(inputPath).toLowerCase();
   const baseName = path.basename(inputPath, ext);
   const timeout = config.timeout_ms || 600000;
@@ -525,7 +530,7 @@ async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {} 
 
   // 用 LLM 做深度拆解（多路并行，并发数从 config 或默认 6）
   const llmConcurrency = config.llm_concurrency || config.concurrency || 6;
-  const summaries = await buildSummariesWithLLM(chunks, terms, llmConfig, baseName, root, llmConcurrency);
+  const summaries = await buildSummariesWithLLM(chunks, terms, llmConfig, baseName, root, llmConcurrency, onProgress);
 
   // 构建元数据
   const meta = {

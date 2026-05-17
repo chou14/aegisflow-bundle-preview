@@ -50,6 +50,12 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
     const questions = summary.practice_questions || summary.questions || [];
     const knowledgeConnections = summary.knowledge_connections || [];
 
+    // 结构类比学习法四维数据
+    const anchors = summary.anchors || summary.anchor_points || [];
+    const isomorphisms = summary.isomorphisms || summary.problem_isomorphisms || [];
+    const evolutionChains = summary.evolution_chains || summary.evolution || [];
+    const boundaryCorrections = summary.boundary_corrections || summary.boundary_correction || [];
+
     const frontmatter = [
       '---',
       `title: ${yamlString(chunkTitle)}`,
@@ -110,6 +116,60 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
       connectionsSection = knowledgeConnections.map(c => `- ${c}`).join('\n');
     }
 
+    // 构建锚定部分（结构类比学习法维度一）
+    let anchorSection = '';
+    if (Array.isArray(anchors) && anchors.length > 0) {
+      anchorSection = anchors.map(a => {
+        if (typeof a === 'string') return `- ${a}`;
+        const parts = [a.concept ? `**${a.concept}**` : '', a.anchor ? `锚点：${a.anchor}` : '', a.common_structure ? `共同结构：${a.common_structure}` : '', a.valid_range ? `有效范围：${a.valid_range}` : ''].filter(Boolean);
+        return parts.length > 1 ? `- ${parts.join('；')}` : `- ${a.concept || a.anchor || String(a)}`;
+      }).join('\n');
+    } else if (analogiesSection && analogiesSection !== '- 待补充：需要手动补充生活类比。') {
+      // 降级：将原有生活类比作为锚定内容
+      anchorSection = analogiesSection;
+    } else {
+      anchorSection = '- 待补充：需要手动补充锚定分析。';
+    }
+
+    // 构建问题同构部分（结构类比学习法维度二）
+    let isomorphismSection = '';
+    if (Array.isArray(isomorphisms) && isomorphisms.length > 0) {
+      isomorphismSection = isomorphisms.map(iso => {
+        if (typeof iso === 'string') return `- ${iso}`;
+        const parts = [iso.pattern ? `模式：${iso.pattern}` : '', iso.instances ? `实例：${Array.isArray(iso.instances) ? iso.instances.join('、') : iso.instances}` : '', iso.mapping ? `映射：${typeof iso.mapping === 'string' ? iso.mapping : JSON.stringify(iso.mapping)}` : ''].filter(Boolean);
+        return parts.length > 0 ? `- ${parts.join('；')}` : `- ${iso.pattern || iso.description || String(iso)}`;
+      }).join('\n');
+    } else {
+      isomorphismSection = '- 待补充：需要手动补充问题同构分析。';
+    }
+
+    // 构建发展链路部分（结构类比学习法维度三）
+    let evolutionSection = '';
+    if (Array.isArray(evolutionChains) && evolutionChains.length > 0) {
+      evolutionSection = evolutionChains.map(evo => {
+        if (typeof evo === 'string') return `- ${evo}`;
+        const parts = [evo.predecessor ? `前身：${evo.predecessor}` : '', evo.current_solves ? `当前解决：${evo.current_solves}` : '', evo.limitation ? `局限：${evo.limitation}` : '', evo.direction ? `发展方向：${evo.direction}` : ''].filter(Boolean);
+        return parts.length > 0 ? `- ${parts.join(' → ')}` : `- ${evo.predecessor || evo.concept || String(evo)}`;
+      }).join('\n');
+    } else {
+      evolutionSection = '- 待补充：需要手动补充发展链路分析。';
+    }
+
+    // 构建边界纠偏部分（结构类比学习法维度四）
+    let boundarySection = '';
+    if (Array.isArray(boundaryCorrections) && boundaryCorrections.length > 0) {
+      boundarySection = boundaryCorrections.map(bc => {
+        if (typeof bc === 'string') return `- ${bc}`;
+        const parts = [bc.misconception ? `误解：${bc.misconception}` : '', bc.error_reason ? `原因：${bc.error_reason}` : '', bc.prerequisite ? `前提：${bc.prerequisite}` : '', bc.failure_mode ? `失效模式：${bc.failure_mode}` : ''].filter(Boolean);
+        return parts.length > 0 ? `- ${parts.join('；')}` : `- ${bc.misconception || bc.concept || String(bc)}`;
+      }).join('\n');
+    } else if (blindSpotsSection && blindSpotsSection !== '- 待补充：需要手动检查盲点。') {
+      // 降级：将原有盲点检查作为边界纠偏内容
+      boundarySection = blindSpotsSection;
+    } else {
+      boundarySection = '- 待补充：需要手动补充边界纠偏分析。';
+    }
+
     const body = [
       `# 知识链：${chunkTitle}`,
       '',
@@ -121,13 +181,21 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
       '',
       feynmanSection,
       '',
-      '## 生活类比',
+      '## 锚定',
       '',
-      analogiesSection,
+      anchorSection,
       '',
-      '## 盲点检查',
+      '## 问题同构',
       '',
-      blindSpotsSection,
+      isomorphismSection,
+      '',
+      '## 发展链路',
+      '',
+      evolutionSection,
+      '',
+      '## 边界纠偏',
+      '',
+      boundarySection,
       '',
       '## 练习题',
       '',

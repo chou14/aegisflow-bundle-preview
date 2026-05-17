@@ -292,11 +292,11 @@ async function analyzeWindowsInstaller(fileInfo) {
           type: 'windows_installer',
           file_info: fileInfo,
           status: 'unsupported_format',
-          message: \`Unsupported Windows installer format: \${ext}\`
+          message: `Unsupported Windows installer format: \${ext}`
         };
     }
   } catch (error) {
-    console.error(\`[app-analyzer] Windows installer analysis failed for \${fileInfo.path}:\`, error);
+    console.error(`[app-analyzer] Windows installer analysis failed for \${fileInfo.path}:`, error);
     return {
       type: 'windows_installer',
       file_info: fileInfo,

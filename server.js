@@ -3758,7 +3758,7 @@ app.post('/api/book-digest/start', (req, res) => {
   }
 
   // 立即返回 "processing"，后台执行拆解（不阻塞 HTTP 响应）
-  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', bookId: uploadId, title };
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '拆解任务已启动', bookId: uploadId, title };
   digestJobs.set(uploadId, job);
 
   res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已启动，请通过 /api/book-digest/progress/:id 查询进度' });
@@ -3771,7 +3771,12 @@ app.post('/api/book-digest/start', (req, res) => {
     title,
     bookId: uploadId,
     promptOverride,
-    learningGoal
+    learningGoal,
+    onProgress: (info) => {
+      const currentJob = digestJobs.get(uploadId);
+      if (!currentJob || currentJob.status !== 'processing') return;
+      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
+    }
   }).then((result) => {
     writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
     digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
@@ -3811,6 +3816,8 @@ app.get('/api/book-digest/progress/:id', (req, res) => {
     bookId,
     status: job.status,
     progress: job.progress,
+    phase: job.phase || null,
+    message: job.message || null,
     startTime: job.startTime,
     elapsedSec: ((Date.now() - job.startTime) / 1000).toFixed(0),
     error: job.error || null
@@ -3902,7 +3909,7 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
   }
 
   // 后台执行
-  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', bookId: uploadId, title };
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '重新拆解已启动', bookId: uploadId, title };
   digestJobs.set(uploadId, job);
   res.json({ ok: true, bookId: uploadId, status: 'processing', message: '重新拆解已启动，请通过 /api/book-digest/progress/:id 查询进度' });
 
@@ -3913,7 +3920,12 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
     title,
     bookId: uploadId,
     promptOverride,
-    learningGoal: req.body?.learningGoal || ''
+    learningGoal: req.body?.learningGoal || '',
+    onProgress: (info) => {
+      const currentJob = digestJobs.get(uploadId);
+      if (!currentJob || currentJob.status !== 'processing') return;
+      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
+    }
   }).then((result) => {
     writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
     digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });

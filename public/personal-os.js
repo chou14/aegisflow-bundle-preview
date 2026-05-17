@@ -209,6 +209,46 @@ async function runSourceWatchOnce() {
   }
 }
 
+/**
+ * 轮询 SpineDigest 拆解进度，完成后获取结果。
+ * @param {string} bookId
+ * @param {HTMLElement} statusEl - 状态展示元素
+ * @returns {Promise<object>} 拆解结果
+ */
+async function pollSpineDigestProgress(bookId, statusEl) {
+  const POLL_INTERVAL = 3000;
+  const MAX_POLL_TIME = 600000; // 10 分钟超时
+  const start = Date.now();
+
+  while (Date.now() - start < MAX_POLL_TIME) {
+    try {
+      const progress = await fetchJson(`/api/book-digest/progress/${encodeURIComponent(bookId)}`);
+      if (progress.status === 'completed') {
+        if (statusEl) statusEl.textContent = '拆解完成，正在获取结果…';
+        const result = await fetchJson(`/api/book-digest/result/${encodeURIComponent(bookId)}`);
+        return { completed: true, result };
+      }
+      if (progress.status === 'failed') {
+        throw new Error(progress.error || '拆解失败');
+      }
+      // 展示进度
+      const phaseLabel = progress.phase === 'spine_digest' ? 'LLM 深度拆解'
+        : progress.phase === 'sdpub_parse' ? '解析产物'
+        : progress.phase === 'mermaid' ? '生成知识图谱'
+        : progress.phase === 'curriculum_dag' ? '构建课程 DAG'
+        : progress.phase === 'feynman' ? '生成费曼卡片'
+        : progress.phase === 'initializing' ? '初始化'
+        : '处理中';
+      if (statusEl) statusEl.textContent = `${phaseLabel} ${progress.progress || ''}（已用时 ${progress.elapsedSec || 0}s）`;
+    } catch (e) {
+      if (e.message && e.message.includes('拆解失败')) throw e;
+      // 网络瞬断，继续轮询
+    }
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
+  }
+  throw new Error('拆解超时（10 分钟），请检查日志');
+}
+
 async function uploadBookPdf() {
   const fileInput = posQs('book-pdf-input');
   const titleInput = posQs('book-title-input');
@@ -240,9 +280,9 @@ async function uploadBookPdf() {
     }
 
     if (pipelineMode === 'spine') {
-      // SpineDigest 管道：先完成上传，再触发 SpineDigest
+      // SpineDigest 管道：先完成上传，再触发 SpineDigest，然后轮询进度
       if (status) status.textContent = '上传完成，正在触发 SpineDigest 管道…';
-      const result = await fetchJson('/api/book-digest/start', {
+      await fetchJson('/api/book-digest/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -252,7 +292,9 @@ async function uploadBookPdf() {
           learningGoal: posQs('book-learning-goal-input')?.value || ''
         })
       });
-      if (status) status.innerHTML = `SpineDigest 拆解完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0} <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(uploadId)}">查看详情</button>`;
+      // 后端返回 { status: 'processing' }，进入轮询
+      const { result } = await pollSpineDigestProgress(uploadId, status);
+      if (status) status.innerHTML = `SpineDigest 拆解完成 → <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(uploadId)}">查看详情</button>`;
     } else {
       // 简单文本提取管道
       if (status) status.textContent = '上传完成，正在拆解…';
@@ -446,7 +488,7 @@ async function startSpineDigest(bookId) {
   const status = posQs('book-upload-status');
   if (status) status.textContent = `正在启动 SpineDigest 拆解：${bookId}…`;
   try {
-    const result = await fetchJson('/api/book-digest/start', {
+    await fetchJson('/api/book-digest/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -456,7 +498,9 @@ async function startSpineDigest(bookId) {
         learningGoal: posQs('book-learning-goal-input')?.value || ''
       })
     });
-    if (status) status.innerHTML = `SpineDigest 完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0}`;
+    // 后端返回 { status: 'processing' }，进入轮询
+    await pollSpineDigestProgress(bookId, status);
+    if (status) status.innerHTML = `SpineDigest 完成 <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(bookId)}">查看详情</button>`;
     await renderBookList();
     await showBookDetail(bookId);
   } catch (error) {
@@ -469,7 +513,7 @@ async function reDigestBook(bookId) {
   const status = posQs('book-upload-status');
   if (status) status.textContent = `正在重新拆解：${bookId}…`;
   try {
-    const result = await fetchJson(`/api/book-digest/re-digest/${encodeURIComponent(bookId)}`, {
+    await fetchJson(`/api/book-digest/re-digest/${encodeURIComponent(bookId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -478,7 +522,9 @@ async function reDigestBook(bookId) {
         learningGoal: posQs('book-learning-goal-input')?.value || ''
       })
     });
-    if (status) status.innerHTML = `重新拆解完成 → chunks: ${result.chunks_count || 0} · snakes: ${result.snakes_count || 0} · 费曼卡片: ${result.feynman?.count || 0}`;
+    // 后端返回 { status: 'processing' }，进入轮询
+    await pollSpineDigestProgress(bookId, status);
+    if (status) status.innerHTML = `重新拆解完成 <button class="ghost-btn compact-btn" type="button" data-action="view-book-detail" data-book-id="${posEscape(bookId)}">查看详情</button>`;
     await renderBookList();
     await showBookDetail(bookId);
   } catch (error) {

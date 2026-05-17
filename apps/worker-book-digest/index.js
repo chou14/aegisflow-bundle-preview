@@ -61,7 +61,7 @@ function loadConfig(root) {
  * @param {string} [options.learningGoal] - 学习目标
  * @returns {object} 拆解结果
  */
-async function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal }) {
+async function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal, onProgress }) {
   const config = loadConfig(root);
   const textsDir = path.join(root, 'runtime', 'book-digest', 'texts');
   ensureDir(textsDir);
@@ -98,21 +98,31 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
   const prompt = loadSpinePrompt(root, promptOverride);
   logger.log({ root, op: 'spine.digest.start', bookId, status: 'ok' });
 
+  // 封装 onProgress 回调：同时回调调用方并记录阶段信息
+  const spineProgress = onProgress
+    ? (done, total) => {
+        onProgress({ phase: 'spine_digest', done, total, message: `LLM 深度拆解 ${done}/${total}` });
+      }
+    : null;
+
   const spineResult = await spineRunner.runSpineDigest({
     root,
     inputPath: inputForSpine,
     outputDir: textsDir,
     prompt,
-    config: config.spinedigest || {}
+    config: config.spinedigest || {},
+    onProgress: spineProgress
   });
 
   // 阶段 3：.sdpub 解析
+  if (onProgress) onProgress({ phase: 'sdpub_parse', done: 0, total: 1, message: '解析拆解产物…' });
   const { chunks, snakes, summaries, meta } = sdpubParser.parseSdpub({
     root,
     sdpubPath: spineResult.sdpubPath
   });
 
   // 阶段 4：Mermaid 知识图谱生成
+  if (onProgress) onProgress({ phase: 'mermaid', done: 0, total: 1, message: '生成知识图谱…' });
   const mermaidArtifacts = mermaidGenerator.generateAll({
     root,
     bookId,
@@ -161,14 +171,18 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
   fs.writeFileSync(mermaidBundlePath, mermaidBundle, 'utf8');
 
   // 阶段 5：Curriculum DAG
+  if (onProgress) onProgress({ phase: 'curriculum_dag', done: 0, total: 1, message: '构建课程 DAG…' });
   const dag = curriculumBuilder.buildCurriculumDAG({
     root, bookId, title, chunks, snakes
   });
 
   // 阶段 6：费曼知识卡
+  if (onProgress) onProgress({ phase: 'feynman', done: 0, total: 1, message: '生成费曼知识卡…' });
   const feynmanResult = feynmanFiller.fillFeynmanCards({
     root, bookId, title, chunks, summaries
   });
+
+  if (onProgress) onProgress({ phase: 'complete', done: 1, total: 1, message: '拆解完成' });
 
   logger.log({
     root,
@@ -182,6 +196,11 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
       mermaid_path: path.relative(root, mermaidBundlePath)
     }
   });
+
+  // 产物路径汇总（T4：透明产物路径）
+  const feynmanDir = path.join(root, 'knowledge', 'daily-reading', 'feynman');
+  const feynmanCardPaths = feynmanResult.cards.map(c => c.path);
+  const dagPath = path.join(bookDir, `${bookId}-curriculum-dag.json`);
 
   return {
     ok: true,
@@ -197,14 +216,24 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
     },
     curriculum: {
       nodes_count: dag.nodes.length,
-      edges_count: dag.edges.length
+      edges_count: dag.edges.length,
+      dagPath: path.relative(root, dagPath)
     },
     feynman: {
       count: feynmanResult.count,
-      cards: feynmanResult.cards
+      cards: feynmanResult.cards,
+      cardPaths: feynmanCardPaths
     },
     sdpubPath: path.relative(root, spineResult.sdpubPath),
-    preprocessingDone
+    preprocessingDone,
+    artifacts: {
+      upload: path.relative(root, path.join(root, 'runtime', 'book-digest', 'uploads', bookId)),
+      text: path.relative(root, inputForSpine),
+      sdpub: path.relative(root, spineResult.sdpubPath),
+      mermaid: path.relative(root, mermaidBundlePath),
+      curriculumDag: path.relative(root, dagPath),
+      feynmanCards: feynmanCardPaths
+    }
   };
 }
 
