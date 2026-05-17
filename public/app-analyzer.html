@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>应用安装包分析器 - AegisFlow Personal OS</title>
+    <link rel="stylesheet" href="/css/themes.css">
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --success-color: #10b981;
+            --warning-color: #f59e0b;
+            --danger-color: #ef4444;
+            --bg-color: #f8fafc;
+            --card-bg: #ffffff;
+            --text-color: #1e293b;
+            --border-color: #e2e8f0;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid var(--border-color);
+        }
+        
+        .header h1 {
+            color: var(--primary-color);
+            margin-bottom: 10px;
+        }
+        
+        .header .subtitle {
+            color: #64748b;
+            font-size: 1.1rem;
+        }
+        
+        .upload-section {
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            border: 1px solid var(--border-color);
+        }
+        
+        .upload-area {
+            border: 2px dashed var(--border-color);
+            border-radius: 8px;
+            padding: 40px 20px;
+            text-align: center;
+            transition: all 0.3s ease;
+            cursor: pointer;
+            margin-bottom: 20px;
+        }
+        
+        .upload-area:hover {
+            border-color: var(--primary-color);
+            background-color: rgba(37, 99, 235, 0.05);
+        }
+        
+        .upload-area.dragover {
+            border-color: var(--primary-color);
+            background-color: rgba(37, 99, 235, 0.1);
+        }
+        
+        .upload-icon {
+            font-size: 48px;
+            color: var(--primary-color);
+            margin-bottom: 15px;
+        }
+        
+        .file-input {
+            display: none;
+        }
+        
+        .file-list {
+            margin-top: 20px;
+        }
+        
+        .file-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 16px;
+            background: var(--bg-color);
+            border-radius: 6px;
+            margin-bottom: 8px;
+            border: 1px solid var(--border-color);
+        }
+        
+        .file-info {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .file-icon {
+            font-size: 24px;
+        }
+        
+        .file-name {
+            font-weight: 500;
+        }
+        
+        .file-size {
+            color: #64748b;
+            font-size: 0.9rem;
+        }
+        
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: var(--border-color);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: var(--primary-color);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+        
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 6px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-size: 1rem;
+        }
+        
+        .btn-primary {
+            background: var(--primary-color);
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #1d4ed8;
+        }
+        
+        .btn-secondary {
+            background: var(--border-color);
+            color: var(--text-color);
+        }
+        
+        .btn-secondary:hover {
+            background: #cbd5e1;
+        }
+        
+        .btn-success {
+            background: var(--success-color);
+            color: white;
+        }
+        
+        .btn-danger {
+            background: var(--danger-color);
+            color: white;
+        }
+        
+        .btn-group {
+            display: flex;
+            gap: 12px;
+            margin-top: 20px;
+        }
+        
+        .analysis-section {
+            display: none;
+        }
+        
+        .analysis-section.active {
+            display: block;
+        }
+        
+        .analysis-tabs {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 20px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 10px;
+        }
+        
+        .tab-btn {
+            padding: 10px 20px;
+            background: none;
+            border: none;
+            border-radius: 6px 6px 0 0;
+            cursor: pointer;
+            font-weight: 500;
+            color: #64748b;
+        }
+        
+        .tab-btn.active {
+            background: var(--card-bg);
+            color: var(--primary-color);
+            border: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--card-bg);
+            margin-bottom: -1px;
+        }
+        
+        .tab-content {
+            background: var(--card-bg);
+            border-radius: 0 8px 8px 8px;
+            padding: 24px;
+            border: 1px solid var(--border-color);
+            display: none;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+        
+        .analysis-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        
+        .analysis-card {
+            background: var(--bg-color);
+            border-radius: 8px;
+            padding: 20px;
+            border: 1px solid var(--border-color);
+        }
+        
+        .analysis-card h3 {
+            margin-top: 0;
+            color: var(--primary-color);
+            font-size: 1.1rem;
+        }
+        
+        .analysis-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+        
+        .analysis-list li {
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+        }
+        
+        .analysis-list li:last-child {
+            border-bottom: none;
+        }
+        
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            margin-left: 10px;
+        }
+        
+        .status-pending {
+            background: #fef3c7;
+            color: #92400e;
+        }
+        
+        .status-processing {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+        
+        .status-completed {
+            background: #d1fae5;
+            color: #065f46;
+        }
+        
+        .status-failed {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+        
+        .json-viewer {
+            background: #1e293b;
+            color: #e2e8f0;
+            border-radius: 6px;
+            padding: 20px;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 0.9rem;
+            overflow-x: auto;
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        
+        .json-key {
+            color: #7dd3fc;
+        }
+        
+        .json-string {
+            color: #bbf7d0;
+        }
+        
+        .json-number {
+            color: #fbbf24;
+        }
+        
+        .json-boolean {
+            color: #c084fc;
+        }
+        
+        .json-null {
+            color: #f87171;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 40px;
+        }
+        
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid var(--border-color);
+            border-top-color: var(--primary-color);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        .error-message {
+            background: #fee2e2;
+            color: #991b1b;
+            padding: 16px;
+            border-radius: 6px;
+            margin: 20px 0;
+            border: 1px solid #fca5a5;
+        }
+        
+        .success-message {
+            background: #d1fae5;
+            color: #065f46;
+            padding: 16px;
+            border-radius: 6px;
+            margin: 20px 0;
+            border: 1px solid #a7f3d0;
+        }
+        
+        .supported-formats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 15px;
+            justify-content: center;
+        }
+        
+        .format-badge {
+            padding: 4px 12px;
+            background: var(--bg-color);
+            border-radius: 4px;
+            font-size: 0.85rem;
+            color: #64748b;
+            border: 1px solid var(--border-color);
+        }
+        
+        @media (max-width: 768px) {
+            .container {
+                padding: 10px;
+            }
+            
+            .upload-section {
+                padding: 20px;
+            }
+            
+            .analysis-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .btn-group {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 应用安装包分析器</h1>
+            <p class="subtitle">上传并分析 DMG、MSI、EXE、ZIP 等应用安装包，获取技术架构和业务洞察</p>
+        </div>
+        
+        <div class="upload-section">
+            <div class="upload-area" id="uploadArea">
+                <div class="upload-icon">📁</div>
+                <h3>拖放文件到此处或点击选择</h3>
+                <p>支持 DMG、MSI、EXE、MSIX、ZIP、TAR、PKG、APP、DEB、RPM 等格式</p>
+                <p style="font-size: 0.9rem; color: #64748b;">最大文件大小: 500MB</p>
+                
+                <div class="supported-formats">
+                    <span class="format-badge">.dmg</span>
+                    <span class="format-badge">.msi</span>
+                    <span class="format-badge">.exe</span>
+                    <span class="format-badge">.msix</span>
+                    <span class="format-badge">.zip</span>
+                    <span class="format-badge">.tar.gz</span>
+                    <span class="format-badge">.pkg</span>
+                    <span class="format-badge">.app</span>
+                    <span class="format-badge">.deb</span>
+                    <span class="format-badge">.rpm</span>
+                </div>
+                
+                <input type="file" id="fileInput" class="file-input" accept=".dmg,.msi,.exe,.msix,.appx,.zip,.tar,.gz,.tgz,.rar,.7z,.pkg,.mpkg,.app,.deb,.rpm" multiple>
+            </div>
+            
+            <div class="file-list" id="fileList"></div>
+            
+            <div class="btn-group">
+                <button class="btn btn-primary" id="analyzeBtn" disabled>开始分析</button>
+                <button class="btn btn-secondary" id="clearBtn">清除文件</button>
+            </div>
+        </div>
+        
+        <div class="analysis-section" id="analysisSection">
+            <div class="analysis-tabs">
+                <button class="tab-btn active" data-tab="summary">分析摘要</button>
+                <button class="tab-btn" data-tab="technical">技术分析</button>
+                <button class="tab-btn" data-tab="business">业务洞察</button>
+                <button class="tab-btn" data-tab="raw">原始数据</button>
+            </div>
+            
+            <div class="tab-content active" id="tab-summary">
+                <div class="loading" id="summaryLoading">
+                    <div class="spinner"></div>
+                    <p>正在分析文件，请稍候...</p>
+                </div>
+                <div id="summaryContent" style="display: none;">
+                    <div class="analysis-grid">
+                        <div class="analysis-card">
+                            <h3>📋 文件信息</h3>
+                            <ul class="analysis-list" id="fileInfoList"></ul>
+                        </div>
+                        <div class="analysis-card">
+                            <h3>🎯 潜在用例</h3>
+                            <ul class="analysis-list" id="useCasesList"></ul>
+                        </div>
+                        <div class="analysis-card">
+                            <h3>⚙️ 技术特征</h3>
+                            <ul class="analysis-list" id="techFeaturesList"></ul>
+                        </div>
+                        <div class="analysis-card">
+                            <h3>🔒 安全考虑</h3>
+                            <ul class="analysis-list" id="securityList"></ul>
+                        </div>
+                    </div>
+                    
+                    <div class="analysis-card">
+                        <h3>💡 业务摘要</h3>
+                        <p id="businessSummary"></p>
+                    </div>
+                    
+                    <div class="analysis-card">
+                        <h3>📈 分析统计</h3>
+                        <div id="analysisStats"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="tab-content" id="tab-technical">
+                <div class="json-viewer" id="technicalJson"></div>
+            </div>
+            
+            <div class="tab-content" id="tab-business">
+                <div class="json-viewer" id="businessJson"></div>
+            </div>
+            
+            <div class="tab-content" id="tab-raw">
+                <div class="json-viewer" id="rawJson"></div>
+            </div>
+            
+            <div class="btn-group" style="margin-top: 30px;">
+                <button class="btn btn-secondary" id="newAnalysisBtn">新的分析</button>
+                <button class="btn btn-primary" id="exportBtn">导出报告</button>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // DOM 元素
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const fileList = document.getElementById('fileList');
+        const analyzeBtn = document.getElementById('analyzeBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const analysisSection = document.getElementById('analysisSection');
+        
+        // 状态变量
+        let selectedFiles = [];
+        let currentAnalysis = null;
+        
+        // 事件监听器
+        uploadArea.addEventListener('click', () => fileInput.click());
+        
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+        
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            handleFiles(e.dataTransfer.files);
+        });
+        
+        fileInput.addEventListener('change', (e) => {
+            handleFiles(e.target.files);
+        });
+        
+        analyzeBtn.addEventListener('click', startAnalysis);
+        clearBtn.addEventListener('click', clearFiles);
+        
+        // 文件处理
+        function handleFiles(files) {
+            for (let file of files) {
+                // 检查文件大小 (500MB 限制)
+                if (file.size > 500 * 1024 * 1024) {
+                    alert(`文件 ${file.name} 超过 500MB 大小限制`);
+                    continue;
+                }
+                
+                // 检查文件类型
+                const ext = file.name.toLowerCase().split('.').pop();
+                const allowedExts = ['dmg', 'msi', 'exe', 'msix', 'appx', 'zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'pkg', 'mpkg', 'app', 'deb', 'rpm'];
+                
+                if (!allowedExts.includes(ext)) {
+                    alert(`不支持的文件类型: .${ext}`);
+                    continue;
+                }
+                
+                // 添加文件
+                if (!selectedFiles.some(f => f.name === file.name && f.size === file.size)) {
+                    selectedFiles.push(file);
+                }
+            }
+            
+            updateFileList();
+            updateAnalyzeButton();
+        }
+        
+        function updateFileList() {
+            fileList.innerHTML = '';
+            
+            selectedFiles.forEach((file, index) => {
+                const fileItem = document.createElement('div');
+                fileItem.className = 'file-item';
+                
+                const fileSize = formatFileSize(file.size);
+                
+                fileItem.innerHTML = \`
+                    <div class="file-info">
+                        <div class="file-icon">📄</div>
+                        <div>
+                            <div class="file-name">\${file.name}</div>
+                            <div class="file-size">\${fileSize}</div>
+                        </div>
+                    </div>
+                    <button class="btn btn-danger" onclick="removeFile(\${index})">移除</button>
+                \`;
+                
+                fileList.appendChild(fileItem);
+            });
+        }
+        
+        function removeFile(index) {
+            selectedFiles.splice(index, 1);
+            updateFileList();
+            updateAnalyzeButton();
+        }
+        
+        function clearFiles() {
+            selectedFiles = [];
+            fileInput.value = '';
+            updateFileList();
+            updateAnalyzeButton();
+        }
+        
+        function updateAnalyzeButton() {
+            analyzeBtn.disabled = selectedFiles.length === 0;
+        }
+        
+        // 分析功能
+        async function startAnalysis() {
+            if (selectedFiles.length === 0) return;
+            
+            // 显示分析界面
+            analysisSection.classList.add('active');
+            document.querySelector('.tab-btn[data-tab="summary"]').click();
+            
+            // 重置分析结果
+            resetAnalysisResults();
+            
+            // 上传并分析第一个文件
+            const file = selectedFiles[0];
+            await uploadAndAnalyze(file);
+        }
+        
+        async function uploadAndAnalyze(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            try {
+                // 显示加载状态
+                showLoading(true);
+                
+                // 上传文件
+                const response = await fetch('/api/analyzer/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (!response.ok) {
+                    throw new Error(\`上传失败: \${response.status}\`);
+                }
+                
+                const result = await response.json();
+                
+                if (result.status === 'success') {
+                    currentAnalysis = result.analysis;
+                    displayAnalysisResults(currentAnalysis);
+                } else {
+                    throw new Error(result.error || '分析失败');
+                }
+                
+            } catch (error) {
+                console.error('分析错误:', error);
+                showError(error.message);
+            } finally {
+                showLoading(false);
+            }
+        }
+        
+        function displayAnalysisResults(analysis) {
+            // 文件信息
+            displayFileInfo(analysis.file_info);
+            
+            // 技术分析
+            displayTechnicalAnalysis(analysis.technical_analysis);
+            
+            // 业务分析
+            displayBusinessAnalysis(analysis.business_analysis);
+            
+            // 原始数据
+            displayRawData(analysis);
+            
+            // 分析统计
+            displayAnalysisStats(analysis);
+        }
+        
+        function displayFileInfo(fileInfo) {
+            const list = document.getElementById('fileInfoList');
+            list.innerHTML = '';
+            
+            const items = [
+                \`名称: \${fileInfo.name || '未知'}\`,
+                \`类型: \${fileInfo.type || '未知'}\`,
+                \`大小: \${formatFileSize(fileInfo.size)}\`,
+                \`扩展名: \${fileInfo.extension || '无'}\`
+            ];
+            
+            items.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = item;
+                list.appendChild(li);
+            });
+        }
+        
+        function displayTechnicalAnalysis(techAnalysis) {
+            const list = document.getElementById('techFeaturesList');
+            list.innerHTML = '';
+            
+            if (!techAnalysis) return;
+            
+            const items = [];
+            
+            if (techAnalysis.type) {
+                items.push(\`分析类型: \${techAnalysis.type}\`);
+            }
+            
+            if (techAnalysis.total_files !== undefined) {
+                items.push(\`文件数量: \${techAnalysis.total_files}\`);
+            }
+            
+            if (techAnalysis.binary_files !== undefined) {
+                items.push(\`可执行文件: \${techAnalysis.binary_files}\`);
+            }
+            
+            if (techAnalysis.config_files !== undefined) {
+                items.push(\`配置文件: \${techAnalysis.config_files}\`);
+            }
+            
+            if (techAnalysis.properties?.ProductName) {
+                items.push(\`产品名称: \${techAnalysis.properties.ProductName}\`);
+            }
+            
+            if (techAnalysis.properties?.ProductVersion) {
+                items.push(\`产品版本: \${techAnalysis.properties.ProductVersion}\`);
+            }
+            
+            items.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = item;
+                list.appendChild(li);
+            });
+            
+            // 显示完整 JSON
+            displayJson('technicalJson', techAnalysis);
+        }
+        
+        function displayBusinessAnalysis(businessAnalysis) {
+            const useCasesList = document.getElementById('useCasesList');
+            const securityList = document.getElementById('securityList');
+            const businessSummary = document.getElementById('businessSummary');
+            
+            useCasesList.innerHTML = '';
+            securityList.innerHTML = '';
+            
+            if (!businessAnalysis) return;
+            
+            // 用例
+            if (businessAnalysis.potential_use_cases?.length > 0) {
+                businessAnalysis.potential_use_cases.forEach(useCase => {
+                    const li = document.createElement('li');
+                    li.textContent = useCase;
+                    useCasesList.appendChild(li);
+                });
+            }
+            
+            // 安全考虑
+            if (businessAnalysis.security_considerations?.length > 0) {
+                businessAnalysis.security_considerations.forEach(security => {
+                    const li = document.createElement('li');
+                    li.textContent = security;
+                    securityList.appendChild(li);
+                });
+            }
+            
+            // 业务摘要
+            if (businessAnalysis.business_summary) {
+                businessSummary.textContent = businessAnalysis.business_summary;
+            }
+            
+            // 显示完整 JSON
+            displayJson('businessJson', businessAnalysis);
+        }
+        
+        function displayAnalysisStats(analysis) {
+            const statsDiv = document.getElementById('analysisStats');
+            
+            const stats = [
+                \`分析状态: \${analysis.status}\`,
+                \`分析ID: \${analysis.id || '无'}\`,
+                \`开始时间: \${formatDate(analysis.created_at)}\`,
+                \`完成时间: \${formatDate(analysis.completed_at)}\`
+            ];
+            
+            if (analysis.business_analysis?.confidence_score) {
+                stats.push(\`置信度: \${(analysis.business_analysis.confidence_score * 100).toFixed(1)}%\`);
+            }
+            
+            if (analysis.business_analysis?.llm_used) {
+                stats.push('使用了 LLM 增强分析');
+            }
+            
+            statsDiv.innerHTML = stats.map(stat => \`<p>\${stat}</p>\`).join('');
+        }
+        
+        function displayRawData(analysis) {
+            displayJson('rawJson', analysis);
+        }
+        
+        function displayJson(elementId, data) {
+            const element = document.getElementById(elementId);
+            element.innerHTML = syntaxHighlight(JSON.stringify(data, null, 2));
+        }
+        
+        // 工具函数
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+        
+        function formatDate(dateString) {
+            if (!dateString) return '未知';
+            return new Date(dateString).toLocaleString('zh-CN');
+        }
+        
+        function syntaxHighlight(json) {
+            json = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            return json.replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g, function (match) {
+                let cls = 'json-number';
+                if (/^"/.test(match)) {
+                    if (/:$/.test(match)) {
+                        cls = 'json-key';
+                        match = match.replace(/:$/, '');
+                    } else {
+                        cls = 'json-string';
+                    }
+                } else if (/true|false/.test(match)) {
+                    cls = 'json-boolean';
+                } else if (/null/.test(match)) {
+                    cls = 'json-null';
+                }
+                return '<span class="' + cls + '">' + match + '</span>';
+            });
+        }
+        
+        function showLoading(show) {
+            const summaryLoading = document.getElementById('summaryLoading');
+            const summaryContent = document.getElementById('summaryContent');
+            
+            if (show) {
+                summaryLoading.style.display = 'block';
+                summaryContent.style.display = 'none';
+            } else {
+                summaryLoading.style.display = 'none';
+                summaryContent.style.display = 'block';
+            }
+        }
+        
+        function showError(message) {
+            const summaryContent = document.getElementById('summaryContent');
+            summaryContent.innerHTML = \`
+                <div class="error-message">
+                    <h3>❌ 分析失败</h3>
+                    <p>\${message}</p>
+                </div>
+            \`;
+            summaryContent.style.display = 'block';
+        }
+        
+        function resetAnalysisResults() {
+            currentAnalysis = null;
+            
+            // 重置所有显示元素
+            ['fileInfoList', 'useCasesList', 'techFeaturesList', 'securityList', 
+             'businessSummary', 'analysisStats', 'technicalJson', 'businessJson', 'rawJson']
+            .forEach(id => {
+                const element = document.getElementById(id);
+                if (element) element.innerHTML = '';
+            });
+            
+            showLoading(true);
+        }
+        
+        // 标签页切换
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                // 移除所有 active 类
+                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                
+                // 添加 active 类到当前标签
+                btn.classList.add('active');
+                const tabId = btn.getAttribute('data-tab');
+                document.getElementById(\`tab-\${tabId}\`).classList.add('active');
+            });
+        });
+        
+        // 导出报告
+        document.getElementById('exportBtn').addEventListener('click', () => {
+            if (!currentAnalysis) {
+                alert('没有可导出的分析结果');
+                return;
+            }
+            
+            const dataStr = JSON.stringify(currentAnalysis, null, 2);
+            const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+            
+            const exportFileDefaultName = \`analysis_\${currentAnalysis.id || Date.now()}.json\`;
+            
+            const linkElement = document.createElement('a');
+            linkElement.setAttribute('href', dataUri);
+            linkElement.setAttribute('download', exportFileDefaultName);
+            linkElement.click();
+        });
+        
+        // 新的分析
+        document.getElementById('newAnalysisBtn').addEventListener('click', () => {
+            analysisSection.classList.remove('active');
+            clearFiles();
+        });
+        
+        // 页面加载时检查 API 健康状态
+        window.addEventListener('load', async () => {
+            try {
+                const response = await fetch('/api/analyzer/health');
+                if (!response.ok) {
+                    console.warn('分析器 API 健康检查失败');
+                }
+            } catch (error) {
+                console.warn('无法连接到分析器 API:', error.message);
+            }
+        });
+    </script>
+</body>
+</html>

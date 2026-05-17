@@ -5,6 +5,7 @@
 - Commit: this commit
 - Overall Result: PASS
 - Command Log: artifacts/acceptance/acceptance-commands.log
+- Latest Deployment Check: artifacts/acceptance/remote-deploy-2026-05-16.md
 
 ## Module Results
 
@@ -29,6 +30,7 @@
 | Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |
 | Public Site | PASS | publish gate sync, static build and deploy guards passed |
 | Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |
+| Remote VPS Deployment | PASS | `npm run validate:personal-os`, `npm run personal-os:smoke`, `bash scripts/verify_all.sh`, remote `docker compose up -d --build`, container health, and `https://easoncode.uk/healthz` passed |
 
 ## Failed Commands
 

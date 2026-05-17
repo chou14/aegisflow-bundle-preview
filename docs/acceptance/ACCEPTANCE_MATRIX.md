@@ -45,6 +45,7 @@ This matrix separates deterministic MVP checks from planned external service che
 | P0.7 | KB 查询 API | `bash scripts/acceptance/verify_kb_query.sh` | `/api/kb/today/latest/card/failed/query/ask` GET 端点可用，`ask` 无证据时不编造 |
 | P0.8 | 飞书配置与卡片端点 | `bash scripts/acceptance/verify_feishu_config.sh` | 飞书 env 模板默认 dry-run，card callback 与 send-card 端点存在 |
 | P0.11 | 备份恢复脚本 | `bash scripts/acceptance/verify_backup_restore.sh` | 备份范围排除生产 secret env，输出到 `runtime/backups`，带 sha256 与确认式 restore |
+| P0.12 | 远程 VPS 部署验证 | `npm run validate:personal-os`; `npm run personal-os:smoke`; `bash scripts/verify_all.sh`; remote `docker compose up -d --build`; `curl https://easoncode.uk/healthz` | 本地验收全通过，远程服务在 `personal-os-engineering` 分支最新提交运行，容器 health 为 healthy，公网健康检查返回 200 |
 
 ## C2. Passive BotOps + Consensus KnowledgeOps
 

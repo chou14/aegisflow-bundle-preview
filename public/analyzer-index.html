@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AegisFlow Personal OS - 应用安装包分析器</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            text-align: center;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 500px;
+            width: 90%;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 1.1rem;
+        }
+        
+        .features {
+            text-align: left;
+            margin: 30px 0;
+        }
+        
+        .feature {
+            display: flex;
+            align-items: center;
+            margin-bottom: 15px;
+            padding: 10px;
+            border-radius: 8px;
+            transition: background 0.3s;
+        }
+        
+        .feature:hover {
+            background: #f8f9fa;
+        }
+        
+        .feature-icon {
+            font-size: 24px;
+            margin-right: 15px;
+            width: 40px;
+            text-align: center;
+        }
+        
+        .feature-text h3 {
+            margin: 0;
+            color: #333;
+            font-size: 1rem;
+        }
+        
+        .feature-text p {
+            margin: 5px 0 0;
+            color: #666;
+            font-size: 0.9rem;
+        }
+        
+        .btn {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 15px 30px;
+            border-radius: 50px;
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 1.1rem;
+            transition: all 0.3s;
+            border: none;
+            cursor: pointer;
+            margin: 10px;
+            min-width: 200px;
+        }
+        
+        .btn:hover {
+            background: #5a67d8;
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+        }
+        
+        .btn-secondary {
+            background: #e2e8f0;
+            color: #4a5568;
+        }
+        
+        .btn-secondary:hover {
+            background: #cbd5e0;
+        }
+        
+        .btn-group {
+            margin-top: 30px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔍 应用安装包分析器</h1>
+        <p class="subtitle">深度分析 DMG、MSI、EXE、ZIP 等应用安装包</p>
+        
+        <div class="features">
+            <div class="feature">
+                <div class="feature-icon">📊</div>
+                <div class="feature-text">
+                    <h3>技术架构分析</h3>
+                    <p>分析文件结构、依赖关系、安装流程</p>
+                </div>
+            </div>
+            
+            <div class="feature">
+                <div class="feature-icon">💡</div>
+                <div class="feature-text">
+                    <h3>业务逻辑洞察</h3>
+                    <p>识别潜在用例、集成点、安全考虑</p>
+                </div>
+            </div>
+            
+            <div class="feature">
+                <div class="feature-icon">⚡</div>
+                <div class="feature-text">
+                    <h3>多格式支持</h3>
+                    <p>支持 DMG、MSI、EXE、MSIX、ZIP、PKG 等格式</p>
+                </div>
+            </div>
+            
+            <div class="feature">
+                <div class="feature-icon">🤖</div>
+                <div class="feature-text">
+                    <h3>AI 增强分析</h3>
+                    <p>集成 LLM 进行深度业务分析</p>
+                </div>
+            </div>
+        </div>
+        
+        <div class="btn-group">
+            <a href="/app-analyzer.html" class="btn">开始分析</a>
+            <a href="/" class="btn btn-secondary">返回主界面</a>
+        </div>
+        
+        <p style="margin-top: 30px; color: #888; font-size: 0.9rem;">
+            最大文件大小: 500MB | 支持批量分析
+        </p>
+    </div>
+</body>
+</html>

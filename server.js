@@ -21,6 +21,8 @@ const { MemoryAlignmentEngine } = require('./packages/memory-alignment');
 const { KnowledgeIntegrationEngine } = require('./packages/knowledge-integration');
 const sourceIngest = require('./packages/source-ingest');
 const bookDigestWorker = require('./apps/worker-book-digest');
+const appAnalyzer = require('./apps/worker-app-analyzer');
+const analyzerService = require('./apps/worker-app-analyzer/services/analyzer-service');
 
 const app = express();
 const server = http.createServer(app);
@@ -54,6 +56,7 @@ const teamOps = new TeamOpsEngine({ root: ROOT });
 const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
 const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
 visualizationWorker.init({ root: ROOT });
+const appAnalyzerWorker = appAnalyzer.init({ root: ROOT });
 const memoryAlignment = new MemoryAlignmentEngine({ root: ROOT });
 const knowledgeIntegration = new KnowledgeIntegrationEngine({ root: ROOT });
 
@@ -71,7 +74,20 @@ fs.mkdirSync(PERSONAL_OS_LOG_DIR, { recursive: true });
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
+// 应用安装包分析器前端页面
+app.get('/app-analyzer', (req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'app-analyzer.html'));
+});
+
+app.get('/analyzer', (req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'analyzer-index.html'));
+});
 registerPersonalOsRoutes(app, { root: ROOT });
+// 应用安装包分析器服务
+analyzerService.init(app, {
+  prefix: '/api/analyzer',
+  autoCleanup: true
+});
 const upload = multer({
   storage: multer.memoryStorage(),
   preservePath: true,
