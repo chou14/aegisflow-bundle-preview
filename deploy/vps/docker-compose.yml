@@ -71,6 +71,30 @@ services:
       timeout: 10s
       retries: 3
 
+  easonlife:
+    build:
+      context: /home/protectfamily/aegisflow-easonlife-assistant
+      dockerfile: Dockerfile
+    image: aegisflow-easonlife-assistant:local
+    container_name: aegisflow-easonlife-assistant
+    env_file:
+      - /home/protectfamily/aegisflow-easonlife-assistant/.env
+    volumes:
+      - /home/protectfamily/aegisflow-easonlife-assistant/src:/app/src:ro
+      - /home/protectfamily/aegisflow-easonlife-assistant/config:/app/config:ro
+      - /home/protectfamily/aegisflow-easonlife-assistant/skills:/app/skills:ro
+      - /home/protectfamily/aegisflow-easonlife-assistant/static:/app/static:ro
+      - /home/protectfamily/aegisflow-easonlife-assistant/logs:/app/logs
+    expose:
+      - "8787"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8787/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
   gitea:
     image: docker.gitea.com/gitea:latest
     container_name: aegisflow-gitea
