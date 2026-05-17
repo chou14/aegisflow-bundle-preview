@@ -8,7 +8,7 @@ const fs = require('fs');
 const multer = require('multer');
 const crypto = require('crypto');
 const { file } = require('tmp-promise');
-const analyzer = require('./index');
+const analyzer = require('../index');
 
 // 配置 multer 存储
 const storage = multer.diskStorage({
