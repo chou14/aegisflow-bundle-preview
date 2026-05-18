@@ -85,8 +85,8 @@ services:
       - /home/protectfamily/aegisflow-easonlife-assistant/skills:/app/skills:ro
       - /home/protectfamily/aegisflow-easonlife-assistant/static:/app/static:ro
       - /home/protectfamily/aegisflow-easonlife-assistant/logs:/app/logs
-    expose:
-      - "8787"
+    ports:
+      - "8788:8787"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8787/api/health"]
