@@ -78,7 +78,8 @@ services:
     image: aegisflow-easonlife-assistant:local
     container_name: aegisflow-easonlife-assistant
     env_file:
-      - /home/protectfamily/aegisflow-easonlife-assistant/.env
+      - path: /home/protectfamily/aegisflow-easonlife-assistant/.env
+        required: false
     volumes:
       - /home/protectfamily/aegisflow-easonlife-assistant/src:/app/src:ro
       - /home/protectfamily/aegisflow-easonlife-assistant/config:/app/config:ro

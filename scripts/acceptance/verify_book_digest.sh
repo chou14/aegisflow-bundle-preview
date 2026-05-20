@@ -103,7 +103,7 @@ fi
 # 启动 SpineDigest 拆解
 START_BODY="$(curl -s -X POST "$BASE/api/book-digest/start" -H 'Content-Type: application/json' \
   -d "{\"uploadId\":\"$UPLOAD_ID\",\"title\":\"$MARK SpineDigest\"}")"
-if echo "$START_BODY" | grep -q '"status":"processing"' || echo "$START_BODY" | grep -q '"status":'"; then
+if echo "$START_BODY" | grep -q '"status":"processing"' || echo "$START_BODY" | grep -q '"status":'; then
   pass "SpineDigest 启动接口返回异步状态"
 else
   fail "SpineDigest 启动接口异常: $START_BODY"
@@ -188,7 +188,7 @@ DAG_CHECK=$(node -e '
       { title: "单元2", concepts: ["基础概念A", "进阶概念C"], prerequisites: [0] },
       { title: "单元3", concepts: ["进阶概念C", "高级概念D"], cross_refs: ["单元1"] }
     ],
-    snakes: [{ title: "知识链1" }]
+    snakes: [{ title: "知识链1" }, { title: "知识链2" }]
   });
   const edgeTypes = new Set(dag.edges.map(e => e.type));
   const checks = [
