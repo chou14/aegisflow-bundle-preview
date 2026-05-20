@@ -1,11 +1,11 @@
 # AegisFlow Personal OS Acceptance Report
 
-- Date: 2026-05-20T00:53:05Z
+- Date: 2026-05-20T14:44:09Z
 - Branch: personal-os-engineering
-- Commit: c680cab
+- Commit: ef61956 + acceptance docs in this commit
 - Overall Result: PASS
 - Command Log: artifacts/acceptance/acceptance-commands.log
-- Latest Deployment Check: artifacts/acceptance/easonlife-advisor-skills-2026-05-20.md
+- Latest Deployment Check: artifacts/acceptance/easonlife-telegram-bot-to-bot-2026-05-20.md
 
 ## Module Results
 
@@ -25,7 +25,8 @@
 | Device Adapters | PASS | adapter registry and manual normalization passed |
 | Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |
 | Sandbox policy | PASS | policy guardrails validated |
-| EasonLife Advisor Skills | PASS | remote commit `3faf5b9`, deployment health, `/api/skills`, legal/efficiency Skill HTTP smokes, auto-intent `/api/chat`, remote Python unit tests, and `artifacts/acceptance/easonlife-advisor-skills-2026-05-20.md` passed |
+| EasonLife Advisor Skills | PASS | remote advisor skill deployment remains healthy; see `artifacts/acceptance/easonlife-advisor-skills-2026-05-20.md` |
+| EasonLife Telegram Bot-to-Bot Bridge | PASS | remote commit `89c7d31`, deployment health, bridge import/route smoke, full remote Python tests, and `artifacts/acceptance/easonlife-telegram-bot-to-bot-2026-05-20.md` passed |
 | Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |
 | Public Site | PASS | publish gate sync, static build and deploy guards passed |
 | Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |
