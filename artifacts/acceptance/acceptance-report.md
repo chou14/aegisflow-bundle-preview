@@ -1,11 +1,11 @@
 # AegisFlow Personal OS Acceptance Report
 
-- Date: 2026-05-20T14:44:09Z
+- Date: 2026-05-21T00:59:54Z
 - Branch: personal-os-engineering
-- Commit: ef61956 + acceptance docs in this commit
+- Commit: 5ae1139 + B0.16 docs in this commit
 - Overall Result: PASS
 - Command Log: artifacts/acceptance/acceptance-commands.log
-- Latest Deployment Check: artifacts/acceptance/easonlife-telegram-bot-to-bot-2026-05-20.md
+- Latest Deployment Check: artifacts/acceptance/easonlife-private-telegram-scheduler-2026-05-21.md
 
 ## Module Results
 
@@ -19,6 +19,7 @@
 | OpenViking adapter | PASS | local adapter resources generated |
 | Product Loop | PASS | state/recommendation/feedback/weekly strategy checks passed |
 | Passive BotOps | PASS | no-fallback gate, inbox, commands, AstrBot bridge, trend dry-run, WeChat pending and Feishu CLI sidecar checks passed |
+| EasonLife Private Telegram Scheduler | PASS | B0.16 accepted: project principles recorded, remote assistant private mode enabled, real Telegram Bot API scheduling deployed, health/import smoke passed |
 | Consensus KnowledgeOps | PASS | strict missing-provider failure and mock report generation checks passed |
 | Learning Roadmap | PASS | personal/team roadmap, Mermaid progress, skill and tutor checks passed |
 | TeamOps | PASS | dashboard, cards, risks, commands and learning candidates passed |
@@ -26,7 +27,7 @@
 | Privacy Boundary | PASS | publish defaults, token scan, health and team risk language passed |
 | Sandbox policy | PASS | policy guardrails validated |
 | EasonLife Advisor Skills | PASS | remote advisor skill deployment remains healthy; see `artifacts/acceptance/easonlife-advisor-skills-2026-05-20.md` |
-| EasonLife Telegram Bot-to-Bot Bridge | PASS | remote commit `89c7d31`, deployment health, bridge import/route smoke, full remote Python tests, and `artifacts/acceptance/easonlife-telegram-bot-to-bot-2026-05-20.md` passed |
+| EasonLife Telegram Bot-to-Bot Bridge | PASS | remote bridge deployment remains healthy; see `artifacts/acceptance/easonlife-telegram-bot-to-bot-2026-05-20.md` and B0.16 deployment record |
 | Feynman Publishing | PASS | output task, draft, debt, Feishu command and page checks passed |
 | Public Site | PASS | publish gate sync, static build and deploy guards passed |
 | Codex Autopilot | PASS | queue, checkpoints, rate-limit handling, Feishu dry-run and sandbox checks passed |
