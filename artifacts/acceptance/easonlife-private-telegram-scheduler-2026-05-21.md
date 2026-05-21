@@ -1,21 +1,23 @@
 # EasonLife Private Telegram Scheduler Acceptance
 
 - Date: 2026-05-21
-- Assistant repo commit: `193ff44 feat: add private telegram bot scheduler`
+- Assistant repo commits:
+  - `193ff44 feat: add private telegram bot scheduler`
+  - `9c18a9e feat: add multi-round telegram peer discussion`
 - Personal OS matrix item: `B0.16`
 - Result: PASS
 
 ## Scope
 
-This acceptance record covers the private Telegram multi-advisor principle and the production deployment of real Telegram Bot API scheduling.
+This acceptance record covers the private Telegram multi-advisor principle and the production deployment of real Telegram Bot API scheduling, including bounded peer-to-peer discussion rounds.
 
 ## Evidence
 
 - Project principles recorded in `docs/personal-os/00-执行摘要.md` under `原则六：私人多顾问与分群上下文`.
 - Acceptance matrix updated in `docs/acceptance/ACCEPTANCE_MATRIX.md` with `B0.16`.
-- Remote assistant unit tests passed:
+- Remote assistant unit tests passed after the multi-round peer discussion change:
   - `python -m unittest discover -s tests -p test_*.py`
-  - `Ran 22 tests in 0.064s`
+  - `Ran 24 tests`
   - `OK`
 - Remote assistant production health passed:
   - `curl -sf http://localhost:8788/api/health`
@@ -27,6 +29,11 @@ This acceptance record covers the private Telegram multi-advisor principle and t
   - owner whitelist count: 1
   - allowed agent bot ID count: 9
   - embodied binding: true
+- Multi-round production smoke passed:
+  - `/brainstorm@easonlifeBot` opens a real `/think@真实BotUsername` round.
+  - `peer_1` schedules PM to Thiel, Feynman to Embodied, and Musk to PM from each source bot token.
+  - `peer_2` schedules Thiel to Musk and Embodied to Feynman before summary.
+  - summary and fallback trace output include Mermaid `flowchart TD` and `sequenceDiagram` blocks.
 - Runtime log evidence:
   - `easonlife_pipeline_initialized`
   - bindings include `telegram_default`, `telegram_doctor`, `telegram_pm`, `telegram_feynman`, `telegram_embodied`, `telegram_elon`, `telegram_thiel`, `telegram_legal_advisor`, `telegram_efficiency_copilot`.
@@ -43,4 +50,4 @@ This acceptance record covers the private Telegram multi-advisor principle and t
 - Telegram tokens remain only in the remote `.env` file and were not committed.
 - Private mode now authorizes owner and registered agent bot IDs before any LLM dispatch.
 - Group chat IDs are not broadly allowlisted; owner and bot-to-bot traffic are the allowed path.
-- Loop guard, command suffix routing, and registry-backed usernames prevent unbounded bot loops and fake natural-language mentions.
+- Loop guard, phase budgets, command suffix routing, and registry-backed usernames prevent unbounded bot loops and fake natural-language mentions.
