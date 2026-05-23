@@ -1,0 +1,9 @@
+{
+  "name": "worker-knowledge",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "资源采集、文本提取、Wiki 编译",
+  "capabilities": ["ingest", "extract", "compile-wiki"],
+  "autoStart": true
+}

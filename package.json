@@ -8,6 +8,11 @@
   "scripts": {
     "start": "AEGISFLOW_BUNDLE_MODE=1 node server.js",
     "dev": "AEGISFLOW_BUNDLE_MODE=1 node server.js",
+    "test": "node test/policy-engine.test.js && node test/schema-validator.test.js && node test/workers.test.js && node test/sidecar-manager.test.js",
+    "test:policy": "node test/policy-engine.test.js",
+    "test:schema": "node test/schema-validator.test.js",
+    "test:workers": "node test/workers.test.js",
+    "test:sidecar": "node test/sidecar-manager.test.js",
     "validate:personal-os": "node scripts/validate-personal-os.js",
     "validate:contracts": "node scripts/validate-personal-os.js --contracts",
     "validate:policies": "node scripts/validate-personal-os.js --policies",
@@ -17,13 +22,12 @@
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
-    "express": "^4.21.2",
-    "multer": "^2.0.2",
-    "ws": "^8.18.0"
-  },
-  "devDependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "express": "^4.21.2",
+    "multer": "^2.0.2",
+    "ws": "^8.18.0",
     "yaml": "^2.8.3"
-  }
+  },
+  "devDependencies": {}
 }

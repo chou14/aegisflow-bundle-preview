@@ -1,0 +1,9 @@
+{
+  "name": "worker-sandbox",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "隔离命令执行，管理沙箱工作区生命周期",
+  "capabilities": ["create-workspace", "exec-command", "read-file", "write-file", "cleanup"],
+  "autoStart": true
+}

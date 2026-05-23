@@ -1,0 +1,9 @@
+{
+  "name": "worker-learning",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "课程生成、掌握度追踪、复习管理",
+  "capabilities": ["generate-lesson", "track-mastery", "submit-review", "extract-skill"],
+  "autoStart": false
+}

@@ -1,0 +1,9 @@
+{
+  "name": "worker-factory",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "任务规划与编排，管理检查点和人工闸门",
+  "capabilities": ["create-plan", "advance-step", "save-checkpoint"],
+  "autoStart": true
+}

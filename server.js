@@ -6,7 +6,10 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const { WebSocketServer } = require('ws');
-const { registerPersonalOsRoutes } = require('./packages/personal-os-runtime');
+const { registerRoutes: registerPersonalOsRoutes } = require('./apps/api');
+const { SidecarManager } = require('./packages/sidecar-manager');
+const { assessRisk } = require('./packages/policy-engine');
+const { validateTaskSpec, validateWikiPage, validateRawSource } = require('./packages/schema-validator');
 
 const app = express();
 const server = http.createServer(app);
@@ -28,6 +31,8 @@ const runtime = {
   clients: new Set(),
   bucketState: new Map()
 };
+
+const sidecarManager = new SidecarManager();
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
@@ -1936,8 +1941,9 @@ function integrationStatus() {
       defaultConsensusThreshold: Number(config.feishu?.defaultConsensusThreshold || 4.2),
       defaultTargetAgent: config.feishu?.defaultTargetAgent || 'all'
     },
-    sidecars: {}
+    sidecars: sidecarManager.status()
   };
+
   const aionUiSource = path.join(ROOT, 'vendor', 'aionui-source');
   if (fs.existsSync(path.join(aionUiSource, 'src', 'common', 'types', 'acpTypes.ts'))) {
     const acpTypes = fs.readFileSync(path.join(aionUiSource, 'src', 'common', 'types', 'acpTypes.ts'), 'utf8');
@@ -1953,21 +1959,12 @@ function integrationStatus() {
   }
 
   for (const [key, sidecar] of Object.entries(config.sidecars || {})) {
-    const sourceDir = sidecar.sourceDir ? path.resolve(ROOT, sidecar.sourceDir) : '';
-    const overlayDir = sidecar.overlayDir ? path.resolve(ROOT, sidecar.overlayDir) : '';
-    if (key === 'claudeMem' && sourceDir && fs.existsSync(path.join(sourceDir, 'src', 'services', 'worker', 'http', 'routes', 'CorpusRoutes.ts'))) {
-      base.knowledge.claudeMemKnowledgeReady = true;
+    if (key === 'claudeMem') {
+      const claudeMemDir = sidecar.sourceDir ? path.resolve(ROOT, sidecar.sourceDir) : '';
+      if (claudeMemDir && fs.existsSync(path.join(claudeMemDir, 'src', 'services', 'worker', 'http', 'routes', 'CorpusRoutes.ts'))) {
+        base.knowledge.claudeMemKnowledgeReady = true;
+      }
     }
-    base.sidecars[key] = {
-      enabled: !!sidecar.enabled,
-      command: sidecar.command || '',
-      fallbackCommand: sidecar.fallbackCommand || '',
-      sourceDir,
-      overlayDir,
-      sourceReady: sourceDir ? fs.existsSync(sourceDir) : false,
-      overlayReady: overlayDir ? fs.existsSync(overlayDir) : false,
-      embedded: !!sidecar.embedded
-    };
   }
   return base;
 }
@@ -2695,6 +2692,72 @@ app.get('/api/integrations', (_req, res) => {
   res.json(integrationStatus());
 });
 
+/* ── Sidecar 进程管理 ── */
+app.get('/api/sidecars/status', (_req, res) => {
+  res.json(sidecarManager.status());
+});
+
+app.post('/api/sidecars/start', (req, res) => {
+  const key = req.body?.key;
+  if (!key) return res.status(400).json({ error: 'sidecar key required' });
+  try {
+    const result = sidecarManager.start(key, req.body?.env || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/sidecars/stop', (req, res) => {
+  const key = req.body?.key;
+  if (!key) return res.status(400).json({ error: 'sidecar key required' });
+  res.json(sidecarManager.stop(key));
+});
+
+app.post('/api/sidecars/stop-all', (_req, res) => {
+  res.json({ results: sidecarManager.stopAll() });
+});
+
+/* ── 策略检查 ── */
+app.post('/api/policy/check', (req, res) => {
+  const result = assessRisk(req.body || {});
+  res.json(result);
+});
+
+app.post('/api/policy/collection-check', (req, res) => {
+  const { checkCollectionAccess } = require('./packages/policy-engine');
+  res.json(checkCollectionAccess(req.body?.url || ''));
+});
+
+app.post('/api/policy/sandbox-check', (req, res) => {
+  const { checkSandboxAction } = require('./packages/policy-engine');
+  res.json(checkSandboxAction(req.body?.action || '', req.body?.context || {}));
+});
+
+/* ── 策略检查中间件：对 personal-os 沙箱操作做准入 ── */
+app.use('/api/personal-os/sandbox', (req, _res, next) => {
+  const { checkSandboxAction } = require('./packages/policy-engine');
+  const action = req.body?.action || req.path.split('/').pop() || '';
+  const result = checkSandboxAction(action);
+  if (!result.allowed) {
+    return _res.status(403).json(result);
+  }
+  next();
+});
+
+/* ── Schema 校验 ── */
+app.post('/api/validate/taskspec', (req, res) => {
+  res.json(validateTaskSpec(req.body || {}));
+});
+
+app.post('/api/validate/wiki-page', (req, res) => {
+  res.json(validateWikiPage(req.body || {}));
+});
+
+app.post('/api/validate/raw-source', (req, res) => {
+  res.json(validateRawSource(req.body || {}));
+});
+
 server.listen(PORT, () => {
   ensureConfig();
   if (!fs.existsSync(STORE_PATH)) {
@@ -2702,4 +2765,14 @@ server.listen(PORT, () => {
   }
   recoverStaleSessions();
   console.log(`AegisFlow Forge Bundle listening at http://127.0.0.1:${PORT}`);
+});
+
+/* 优雅退出：停止所有 sidecar 进程 */
+process.on('SIGTERM', () => {
+  sidecarManager.stopAll();
+  process.exit(0);
+});
+process.on('SIGINT', () => {
+  sidecarManager.stopAll();
+  process.exit(0);
 });

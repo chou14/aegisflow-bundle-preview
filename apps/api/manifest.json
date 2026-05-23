@@ -1,0 +1,12 @@
+{
+  "name": "api-gateway",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "composite",
+  "description": "统一 API 表面，管理所有 worker 进程并暴露 REST 路由",
+  "dependencies": ["worker-knowledge", "worker-learning", "worker-factory", "worker-sandbox", "worker-indexer"],
+  "autoStart": true,
+  "routes": [
+    "/api/personal-os/*"
+  ]
+}

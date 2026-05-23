@@ -1,0 +1,9 @@
+{
+  "name": "worker-indexer",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "全文检索引擎同步，管理 Pagefind/Meilisearch/Qdrant 索引",
+  "capabilities": ["rebuild-index", "sync-meilisearch", "build-pagefind"],
+  "autoStart": true
+}

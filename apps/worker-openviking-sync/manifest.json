@@ -1,0 +1,9 @@
+{
+  "name": "worker-openviking-sync",
+  "version": "0.2.0",
+  "entry": "index.js",
+  "type": "worker",
+  "description": "Markdown 到 OpenViking 上下文同步",
+  "capabilities": ["sync-openviking"],
+  "autoStart": true
+}
