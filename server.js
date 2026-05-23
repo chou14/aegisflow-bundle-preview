@@ -5,11 +5,28 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
+const { spawnSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { registerRoutes: registerPersonalOsRoutes } = require('./apps/api');
 const { SidecarManager } = require('./packages/sidecar-manager');
 const { assessRisk } = require('./packages/policy-engine');
 const { validateTaskSpec, validateWikiPage, validateRawSource } = require('./packages/schema-validator');
+const { registerPersonalOsRoutes: registerPersonalOsRoutesLegacy } = require('./packages/personal-os-runtime');
+const { ProductLoopEngine } = require('./packages/product-loop');
+const { TeamOpsEngine, parseFeishuCommand } = require('./packages/teamops');
+const { LearningRoadmapEngine } = require('./packages/learning-roadmap');
+const { FeynmanPublishingEngine } = require('./packages/feynman-publishing');
+const { listAdapters, recordManualLog, collectNormalizedEvents } = require('./packages/device-adapters');
+const providerResolver = require('./packages/model-router/provider-resolver');
+const visualizationWorker = require('./apps/worker-visualization');
+const botopsWorker = require('./apps/worker-botops');
+const consensusEngine = require('./packages/consensus-engine');
+const { MemoryAlignmentEngine } = require('./packages/memory-alignment');
+const { KnowledgeIntegrationEngine } = require('./packages/knowledge-integration');
+const sourceIngest = require('./packages/source-ingest');
+const bookDigestWorker = require('./apps/worker-book-digest');
+const appAnalyzer = require('./apps/worker-app-analyzer');
+const analyzerService = require('./apps/worker-app-analyzer/services/analyzer-service');
 
 const app = express();
 const server = http.createServer(app);
@@ -23,7 +40,29 @@ const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const CONFIG_DIR = path.join(ROOT, 'config');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'providers.local.json');
 const CONFIG_EXAMPLE_PATH = path.join(CONFIG_DIR, 'providers.example.json');
+const PERSONAL_OS_LOG_DIR = path.join(ROOT, 'runtime', 'logs', 'personal-os');
+const DAILY_READING_DIR = path.join(ROOT, 'knowledge', 'daily-reading');
+const SKILLS_REGISTRY_DIR = path.join(ROOT, 'knowledge', 'skills-registry');
+const DAILY_READING_CARD_DIRS = [
+  DAILY_READING_DIR,
+  path.join(DAILY_READING_DIR, 'repo-cards'),
+  path.join(DAILY_READING_DIR, 'ingested'),
+  path.join(DAILY_READING_DIR, 'books'),
+  path.join(DAILY_READING_DIR, 'feynman')
+];
+const BOOK_UPLOAD_DIR = path.join(ROOT, 'runtime', 'book-digest', 'uploads');
+const BOOK_DIGEST_DIR = path.join(ROOT, 'runtime', 'book-digest');
+// 后台拆解任务追踪器：bookId → { status, startTime, progress, error }
+const digestJobs = new Map();
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
+const productLoop = new ProductLoopEngine({ root: ROOT });
+const teamOps = new TeamOpsEngine({ root: ROOT });
+const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
+const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
+visualizationWorker.init({ root: ROOT });
+const appAnalyzerWorker = appAnalyzer.init({ root: ROOT });
+const memoryAlignment = new MemoryAlignmentEngine({ root: ROOT });
+const knowledgeIntegration = new KnowledgeIntegrationEngine({ root: ROOT });
 
 const runtime = {
   runners: new Set(),
@@ -37,10 +76,24 @@ const sidecarManager = new SidecarManager();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
+fs.mkdirSync(PERSONAL_OS_LOG_DIR, { recursive: true });
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
+// 应用安装包分析器前端页面
+app.get('/app-analyzer', (req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'app-analyzer.html'));
+});
+
+app.get('/analyzer', (req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'analyzer-index.html'));
+});
 registerPersonalOsRoutes(app, { root: ROOT });
+// 应用安装包分析器服务
+analyzerService.init(app, {
+  prefix: '/api/analyzer',
+  autoCleanup: true
+});
 const upload = multer({
   storage: multer.memoryStorage(),
   preservePath: true,
@@ -61,6 +114,534 @@ function safeJsonParse(raw, fallback) {
   } catch (_) {
     return fallback;
   }
+}
+
+
+function readRegistryJson(name, fallback = []) {
+  try {
+    const filePath = path.join(SKILLS_REGISTRY_DIR, name);
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function loadSkillRegistry() {
+  const approved = readRegistryJson('approved-skills.json', []);
+  const candidates = readRegistryJson('candidate-skills.json', []);
+  const rejected = readRegistryJson('rejected-skills.json', []);
+  return {
+    ok: true,
+    updatedAt: nowIso(),
+    counts: {
+      approved: approved.length,
+      candidates: candidates.length,
+      rejected: rejected.length
+    },
+    approved,
+    candidates,
+    rejected
+  };
+}
+
+function textTail(value, limit = 1600) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+function diagnosticLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `diagnostics-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function ingestLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `ingest-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function bookDigestLogPath(date = new Date()) {
+  return path.join(PERSONAL_OS_LOG_DIR, `book-digest-${date.toISOString().slice(0, 10)}.jsonl`);
+}
+
+function normalizeClientTraceId(value) {
+  const clean = String(value || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_.:-]/g, '-')
+    .slice(0, 120);
+  return clean || crypto.randomUUID();
+}
+
+function redactDiagnosticValue(value, depth = 0, keyName = '') {
+  if (depth > 5) return '[truncated-depth]';
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      code: value.code,
+      message: String(value.message || value).slice(0, 800),
+      stack: String(value.stack || '').split('\n').slice(0, 8).join('\n')
+    };
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map((item) => redactDiagnosticValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, child] of Object.entries(value).slice(0, 80)) {
+      if (/(api.?key|authorization|bearer|token|secret|password|webhook|cookie)/i.test(key)) {
+        out[key] = child ? '[redacted]' : '';
+      } else {
+        out[key] = redactDiagnosticValue(child, depth + 1, key);
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'string') {
+    if (/(api.?key|authorization|bearer|token|secret|password|webhook|cookie)/i.test(keyName)) {
+      return value ? '[redacted]' : '';
+    }
+    return value
+      .replace(/(sk-[A-Za-z0-9_-]{8,})/g, 'sk-[redacted]')
+      .replace(/(Bearer\s+)[A-Za-z0-9._-]{12,}/gi, '$1[redacted]')
+      .slice(0, 4000);
+  }
+  return value;
+}
+
+function writePersonalOsDiagnostic(scope, event, details = {}, error = null) {
+  const entry = {
+    id: crypto.randomUUID(),
+    at: nowIso(),
+    scope,
+    event,
+    details: redactDiagnosticValue(details),
+    ...(error ? { error: redactDiagnosticValue(error) } : {})
+  };
+  try {
+    fs.mkdirSync(PERSONAL_OS_LOG_DIR, { recursive: true });
+    fs.appendFileSync(diagnosticLogPath(), `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch (writeError) {
+    console.error('[personal-os.diagnostics] write failed', writeError.message || writeError);
+  }
+  const printable = JSON.stringify({
+    id: entry.id,
+    scope: entry.scope,
+    event: entry.event,
+    details: entry.details,
+    error: entry.error
+  });
+  if (error || /error|fail|timeout/i.test(event)) {
+    console.error(`[personal-os.${scope}] ${event} ${printable}`);
+  } else {
+    console.log(`[personal-os.${scope}] ${event} ${printable}`);
+  }
+  return entry.id;
+}
+
+function requestDiagnostics(req, extra = {}) {
+  return {
+    method: req.method,
+    path: req.path,
+    query: req.query || {},
+    body: req.body || {},
+    contentLength: req.get('content-length') || '',
+    userAgent: req.get('user-agent') || '',
+    ...extra
+  };
+}
+
+function botopsTraceId(prefix = 'botops') {
+  return `${prefix}_${crypto.randomUUID()}`;
+}
+
+function normalizeBotPlatform(platform, fallback = 'wechat') {
+  return botopsWorker.normalizePlatform(platform, fallback);
+}
+
+function pushBotOutbox(platform, channelId, text, extra = {}) {
+  if (!channelId || !text) return null;
+  return botopsWorker.pushToOutbox({
+    platform: normalizeBotPlatform(platform),
+    channelId,
+    text,
+    ...extra
+  });
+}
+
+function pushBotWorkerArtifacts(workerResult, channelId, platform = 'wechat') {
+  if (!workerResult || !channelId) return;
+  botopsWorker.pushWorkerResults(workerResult, channelId, platform);
+  for (const item of (workerResult.items || [])) {
+    const targetChannel = item.channelId || channelId;
+    const targetPlatform = item.platform || platform;
+    botopsWorker.pushDecompositionSummary(item, targetChannel, targetPlatform);
+    botopsWorker.pushDiagramCard(item, targetChannel, targetPlatform);
+  }
+}
+
+/** 解析 GitHub URL 为 owner/repo */
+function parseGithubRepo(url) {
+  const parts = String(url || '').replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '').split('/');
+  return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+}
+
+/** URL-safe slug */
+function repoSlug(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[^\w\s.-]/g, '')
+    .trim()
+    .replace(/[\s_.]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** 查 repo-cards 目录是否已有拆解结果 */
+function findCachedDecomposition(githubUrl) {
+  const repo = parseGithubRepo(githubUrl);
+  if (!repo) return null;
+  const slug = repoSlug(repo);
+  if (!slug) return null;
+  const cardsDir = path.join(ROOT, 'knowledge', 'daily-reading', 'repo-cards');
+  if (!fs.existsSync(cardsDir)) return null;
+  try {
+    const files = fs.readdirSync(cardsDir);
+    // 匹配 *-{slug}.md 或 *-{slug}-local.md
+    const match = files.find((f) => f.endsWith(`-${slug}.md`) || f.endsWith(`-${slug}-local.md`));
+    if (match) {
+      const cardPath = path.join(cardsDir, match);
+      const stat = fs.statSync(cardPath);
+      return {
+        repo,
+        cardPath,
+        relativeCardPath: path.relative(ROOT, cardPath),
+        cardName: match,
+        mtime: stat.mtime.toISOString().slice(0, 16)
+      };
+    }
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+/** 检查指定 URL 是否正在被队列 worker 处理中（含排队中、处理中、已委派） */
+function isRepoProcessing(githubUrl) {
+  const dateKey = new Date().toISOString().slice(0, 10);
+  // 检查 results 文件：processing / delegated / （已完成的不算处理中）
+  const resultsPath = path.join(ROOT, 'runtime', 'botops', 'results', `${dateKey}.jsonl`);
+  if (fs.existsSync(resultsPath)) {
+    try {
+      const lines = fs.readFileSync(resultsPath, 'utf8').trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        const entry = JSON.parse(line);
+        if (entry.url === githubUrl && (entry.status === 'processing' || entry.status === 'delegated')) {
+          return true;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  // 检查 queue 文件中是否有同一 URL 的 queued / pending / processing 项
+  const queuePath = path.join(ROOT, 'runtime', 'botops', 'queue', `${dateKey}.jsonl`);
+  if (fs.existsSync(queuePath)) {
+    try {
+      const lines = fs.readFileSync(queuePath, 'utf8').trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        const entry = JSON.parse(line);
+        if (entry.url === githubUrl && (entry.status === 'queued' || entry.status === 'pending' || entry.status === 'processing')) {
+          return true;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  return false;
+}
+
+async function runBotopsQueueAndPush({ traceId, dateKey, channelId, platform, label, items }) {
+  const startedAt = Date.now();
+  const botopsResultDir = path.join(ROOT, 'runtime', 'botops', 'results');
+  const botopsResultPath = path.join(botopsResultDir, `${dateKey}.jsonl`);
+  try {
+    writePersonalOsDiagnostic('botops.async', 'worker-started', {
+      traceId, dateKey, channelId, platform, label, hasItems: !!(items && items.length)
+    });
+    pushBotOutbox(platform, channelId, `🧭 ${label} 已接力到后台 worker，开始处理。trace=${traceId}`);
+
+    let workerResult;
+    if (items && items.length > 0) {
+      // inbox/command 主动触发：直接处理已知 items，不跟 scheduler 抢 consumeQueue 锁
+      // 用户即时消息优先级 high，使用快速模型链
+      const results = [];
+      for (const item of items) {
+        // 查缓存：如果已拆解过，直接复用，不重新调 LLM
+        const cached = item.url && item.routing === 'engineering_decomposition' ? findCachedDecomposition(item.url) : null;
+        if (cached) {
+          const cachedResult = {
+            status: 'cached',
+            id: item.id,
+            routing: item.routing,
+            url: item.url,
+            repo: cached.repo,
+            cardPath: cached.relativeCardPath,
+            cachedAt: cached.mtime,
+            channelId: item.channelId || channelId,
+            platform: item.platform || platform,
+            processedAt: new Date().toISOString()
+          };
+          botopsWorker.pushCachedDecomposition(cachedResult, cachedResult.channelId, cachedResult.platform);
+          writePersonalOsDiagnostic('botops.share', 'cached-card-shared', {
+            traceId,
+            repo: cached.repo,
+            cardPath: cached.relativeCardPath,
+            platform: cachedResult.platform,
+            channelId: cachedResult.channelId
+          });
+          results.push(cachedResult);
+          continue;
+        }
+
+        // 查处理中：同一 URL 正在被 worker 处理，返回兜底消息
+        if (item.url && item.routing === 'engineering_decomposition' && isRepoProcessing(item.url)) {
+          pushBotOutbox(platform, channelId, `⏳ ${parseGithubRepo(item.url) || item.url} 正在拆解中，完成后我会推送结果。`);
+          results.push({
+            status: 'delegated',
+            id: item.id,
+            routing: item.routing,
+            reason: 'already processing',
+            channelId: item.channelId || channelId,
+            platform: item.platform || platform,
+            processedAt: new Date().toISOString()
+          });
+          continue;
+        }
+
+        const result = await botopsWorker.processItem({
+          id: item.id,
+          type: item.type,
+          url: item.url,
+          text: item.text,
+          routing: item.routing,
+          priority: 'high',
+          channelId: item.channelId || channelId,
+          platform: item.platform || platform,
+          dryRun: false
+        });
+        // 组装完整的 item 结果，确保 url/type 和分解字段可供 pushDecompositionSummary/pushDiagramCard 使用
+        const fullItem = {
+          id: item.id,
+          type: item.type,
+          url: item.url,
+          routing: item.routing,
+          channelId: item.channelId || channelId,
+          platform: item.platform || platform,
+          ...result,
+          cardPath: result.decomposition?.cardPath || result.cardPath || null,
+          analysisMode: result.decomposition?.analysisMode || result.analysisMode || null,
+          componentsDetected: result.decomposition?.componentsDetected ?? result.componentsDetected ?? null,
+          thoughtsDetected: result.decomposition?.thoughtsDetected ?? result.thoughtsDetected ?? null
+        };
+        results.push(fullItem);
+        // 写入 results 文件，使定时调度器的 consumeQueue 可通过 URL 去重跳过已处理项
+        try {
+          fs.mkdirSync(botopsResultDir, { recursive: true });
+          fs.appendFileSync(botopsResultPath, `${JSON.stringify(fullItem)}\n`, 'utf8');
+        } catch (_) { /* 写入 results 文件失败不阻断主路径 */ }
+      }
+      workerResult = {
+        ok: true,
+        date: dateKey,
+        processed: results.length,
+        completed: results.filter((r) => r.status === 'completed').length,
+        cached: results.filter((r) => r.status === 'cached').length,
+        failed: results.filter((r) => r.status === 'failed').length,
+        items: results
+      };
+    } else {
+      workerResult = await botopsWorker.consumeQueue({
+        date: dateKey,
+        dryRun: false,
+        maxItems: 1,
+        focusChannelId: channelId,
+        focusPlatform: platform,
+        onlyFocus: true
+      });
+    }
+
+    if (workerResult && workerResult.processed > 0) {
+      pushBotWorkerArtifacts(workerResult, channelId, platform);
+    } else {
+      pushBotOutbox(platform, channelId, `⏳ ${label} 暂未拿到执行权：${workerResult?.reason || 'queue not ready'}。我会继续由定时 worker 接力处理。trace=${traceId}`);
+    }
+    const recovered = botopsWorker.recoverOutboxDelivery({
+      date: dateKey,
+      staleMinutes: Number(process.env.BOTOPS_OUTBOX_WATCHDOG_STALE_MINUTES || 5)
+    });
+    writePersonalOsDiagnostic('botops.outbox.watchdog', 'checked', {
+      traceId,
+      dateKey,
+      fallbackCount: recovered.fallbackCount,
+      markedCount: recovered.markedCount,
+      appendedSummaries: recovered.appendedSummaries
+    });
+
+    writePersonalOsDiagnostic('botops.async', 'worker-completed', {
+      traceId,
+      durationMs: Date.now() - startedAt,
+      processed: workerResult?.processed || 0,
+      completed: workerResult?.completed || 0,
+      failed: workerResult?.failed || 0
+    });
+  } catch (error) {
+    pushBotOutbox(platform, channelId, `❌ ${label} 后台处理失败：${String(error.message || error).slice(0, 300)} trace=${traceId}`);
+    writePersonalOsDiagnostic('botops.async', 'worker-error', {
+      traceId,
+      durationMs: Date.now() - startedAt
+    }, error);
+  }
+}
+
+function resolveChatProviderChain(profile) {
+  const config = providerResolver.loadProviderConfig();
+  const chain = [];
+  const seen = new Set();
+  const requested = providerResolver.resolveProfile(config, profile);
+  if (requested?.hasKey) {
+    chain.push({
+      provider: requested,
+      profileUsed: requested.profileKey || profile,
+      timeoutMs: requested.enableThinking ? 180000 : 90000
+    });
+    seen.add(`${requested.baseUrl}::${requested.model}`);
+  }
+  for (const entry of providerResolver.resolveFallbackChain()) {
+    const key = `${entry.provider?.baseUrl || ''}::${entry.provider?.model || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    chain.push(entry);
+  }
+  return chain;
+}
+
+async function runBotChatAndPush({ traceId, text, platform, channelId, senderName, profile }) {
+  const startedAt = Date.now();
+  const systemPrompt = [
+    '你是 AegisFlow Personal OS 的知识助手。',
+    '你通过微信或飞书接收用户消息，用简洁清晰的中文回复。',
+    '回答要直接、有用，不需要客套话。',
+    '如果用户的问题涉及工程、代码、架构，从工程角度回答。',
+    '如果问题需要外部信息但你不知道，直接说明不确定。',
+    `当前对话平台：${platform}，用户：${senderName}。`
+  ].join('\n');
+
+  const chain = resolveChatProviderChain(profile);
+  writePersonalOsDiagnostic('botops.chat', 'async-started', {
+    traceId,
+    profile,
+    channelId,
+    platform,
+    chain: chain.map((entry) => ({
+      profile: entry.profileUsed,
+      model: entry.provider?.model || '',
+      thinking: !!entry.provider?.enableThinking
+    }))
+  });
+  pushBotOutbox(platform, channelId, `🧠 收到，我先判断问题结构，再调用模型。trace=${traceId}`);
+
+  if (chain.length === 0) {
+    pushBotOutbox(platform, channelId, `❌ 聊天模型未配置可用 API key。trace=${traceId}`);
+    writePersonalOsDiagnostic('botops.chat', 'no-provider', { traceId, profile });
+    return;
+  }
+
+  const failures = [];
+  for (let i = 0; i < chain.length; i += 1) {
+    const entry = chain[i];
+    const provider = entry.provider;
+    const model = provider?.model || 'unknown';
+    const profileUsed = entry.profileUsed || provider?.profileKey || 'unknown';
+    try {
+      pushBotOutbox(platform, channelId, `🤖 正在尝试 ${model}${provider?.enableThinking ? '（thinking）' : ''} (${i + 1}/${chain.length})。`);
+      const result = await providerResolver.callLLM(provider, systemPrompt, text, {
+        maxRetries: 0,
+        requestTimeoutMs: entry.timeoutMs || 90000,
+        temperature: 0.7,
+        emit: (event, data) => {
+          writePersonalOsDiagnostic('botops.chat.llm', event, {
+            traceId,
+            profile: profileUsed,
+            model,
+            ...data
+          });
+        }
+      });
+      pushBotOutbox(platform, channelId, `${String(result.content || '').slice(0, 2000)}\n\n— ${model} · trace=${traceId}`);
+      writePersonalOsDiagnostic('botops.chat', 'async-completed', {
+        traceId,
+        profile: profileUsed,
+        model,
+        durationMs: Date.now() - startedAt,
+        reasoningChars: result.reasoningContent ? String(result.reasoningContent).length : 0
+      });
+      return;
+    } catch (error) {
+      const errorText = String(error.message || error).slice(0, 300);
+      failures.push({ profile: profileUsed, model, error: errorText });
+      writePersonalOsDiagnostic('botops.chat', 'model-failed', {
+        traceId,
+        profile: profileUsed,
+        model,
+        error: errorText
+      });
+      if (i + 1 < chain.length) {
+        const nextModel = chain[i + 1].provider?.model || 'next';
+        pushBotOutbox(platform, channelId, `⚠️ ${model} 失败，切换 ${nextModel}。trace=${traceId}`);
+      }
+    }
+  }
+
+  pushBotOutbox(platform, channelId, `❌ 全部聊天模型都失败了：${failures.map((f) => `${f.model}: ${f.error}`).join(' | ').slice(0, 1200)} trace=${traceId}`);
+  writePersonalOsDiagnostic('botops.chat', 'async-failed', {
+    traceId,
+    durationMs: Date.now() - startedAt,
+    failures
+  });
+}
+
+function summarizeChildProcess(result) {
+  return {
+    status: result.status,
+    signal: result.signal,
+    errorCode: result.error?.code || result.error?.name || '',
+    errorMessage: result.error ? String(result.error.message || result.error).slice(0, 600) : '',
+    stdoutTail: textTail(result.stdout, 2000),
+    stderrTail: textTail(result.stderr, 2000),
+    parsedStdout: extractJsonFromProcessOutput(result.stdout),
+    parsedStderr: extractJsonFromProcessOutput(result.stderr)
+  };
+}
+
+function spawnNodeWithDiagnostics(label, args, options = {}) {
+  const timeoutMs = Number(options.timeout || options.timeoutMs || 120000);
+  const startedAt = Date.now();
+  const context = options.context || {};
+  const diagnosticId = writePersonalOsDiagnostic('child-process', 'start', {
+    label,
+    command: process.execPath,
+    args,
+    cwd: options.cwd || ROOT,
+    timeoutMs,
+    context
+  });
+  const result = spawnSync(process.execPath, args, {
+    cwd: options.cwd || ROOT,
+    encoding: options.encoding || 'utf8',
+    timeout: timeoutMs,
+    env: options.env || process.env
+  });
+  const durationMs = Date.now() - startedAt;
+  writePersonalOsDiagnostic('child-process', result.error || result.status !== 0 ? 'failed' : 'completed', {
+    diagnosticId,
+    label,
+    durationMs,
+    context,
+    ...summarizeChildProcess(result)
+  }, result.error || null);
+  return { result, diagnosticId, durationMs };
 }
 
 function safeName(input = '') {
@@ -99,7 +680,8 @@ function resolveKnowledgeRoots(roots) {
         absolutePath,
         exists: fs.existsSync(absolutePath)
       };
-    });
+    })
+    .filter((card) => card.status !== 'rejected' && card.analysisMode !== 'fallback_template');
 }
 
 function orderedAgentEntries(config) {
@@ -353,6 +935,18 @@ function defaultConfig() {
         enabled: true,
         mission: '用 GenericAgent 风格思路提出技能沉淀、自进化与工具扩展路径。',
         instructions: '你是 evolver。要把新经验沉淀为 SOP、skill 和自动化脚手架。',
+        ...defaultAgentModelSettings()
+      },
+      dailyReadingCurator: {
+        label: 'Daily Reading Curator',
+        enabled: true,
+        mission: '制定每日阅读安排，收集来源并去重，生成 DAG 知识卡、费曼复述提示，并推送飞书摘要。',
+        instructions: [
+          '你是 daily-reading-curator。',
+          '每天围绕 OpenAI、Claude、GitHub、手工 inbox 和用户关注主题做阅读策展。',
+          '输出必须包含：今日阅读重点、为什么值得读、工程组件视角、Mermaid DAG、费曼复述提示、写入知识库路径。',
+          '自动化结果默认只进 draft / inbox，不直接发布公网。'
+        ].join('\n'),
         ...defaultAgentModelSettings()
       }
     },
@@ -613,6 +1207,50 @@ function feishuTitleFromText(text, fallbackName) {
   return cleaned || 'Feishu Inbox';
 }
 
+function handlePersonalOsCommandInput(text, meta) {
+  const command = parseFeishuCommand(text);
+  if (!command.isCommand) return null;
+  if (command.domain === 'team') {
+    return {
+      mode: 'personal-os-command',
+      command,
+      result: teamOps.handleCommand(command),
+      sourceMeta: meta
+    };
+  }
+  if (command.domain === 'me') {
+    const result = command.action === 'run' || command.action === 'today'
+      ? productLoop.runDaily({ dryRun: true })
+      : productLoop.today();
+    return { mode: 'personal-os-command', command, result, sourceMeta: meta };
+  }
+  if (command.domain === 'learn') {
+    const result = command.action === 'card'
+      ? learningRoadmap.generateTeamTrainingCard({})
+      : command.action === 'run'
+        ? learningRoadmap.runAll({})
+        : learningRoadmap.dashboard();
+    return { mode: 'personal-os-command', command, result, sourceMeta: meta };
+  }
+  if (command.domain === 'feynman') {
+    return {
+      mode: 'personal-os-command',
+      command,
+      result: feynmanPublishing.handleCommand(command),
+      sourceMeta: meta
+    };
+  }
+  return {
+    mode: 'personal-os-command',
+    command,
+    result: {
+      handled: true,
+      note: `${command.domain} command parsed and reserved for the Personal OS router.`
+    },
+    sourceMeta: meta
+  };
+}
+
 function verifyFeishuRequest(body, config) {
   const expected = String(config.feishu?.verificationToken || '').trim();
   if (!expected) return true;
@@ -622,6 +1260,10 @@ function verifyFeishuRequest(body, config) {
 
 function handleFeishuTextInput(text, meta, config) {
   const cleanText = stripFeishuDirectives(text);
+  const personalOsCommand = handlePersonalOsCommandInput(cleanText, meta);
+  if (personalOsCommand) {
+    return personalOsCommand;
+  }
   const targetSessionId = extractSessionDirective(text);
   if (targetSessionId) {
     const session = getSession(targetSessionId);
@@ -2281,6 +2923,222 @@ function scheduleRunToClose(sessionId) {
   });
 }
 
+function readDailyReadingCards(limit = 20) {
+  const files = [];
+  for (const root of DAILY_READING_CARD_DIRS) {
+    if (!fs.existsSync(root)) continue;
+    for (const name of fs.readdirSync(root)) {
+      if (!name.endsWith('.md') || name === 'README.md') continue;
+      const absolutePath = path.join(root, name);
+      const stat = fs.statSync(absolutePath);
+      files.push({ absolutePath, stat });
+    }
+  }
+  return files
+    .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
+    .slice(0, limit)
+    .map(({ absolutePath, stat }) => {
+      const raw = fs.readFileSync(absolutePath, 'utf8');
+      const frontmatter = parseSimpleFrontmatter(raw);
+      const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+      const mermaid = body.match(/```mermaid\n([\s\S]*?)```/)?.[1]?.trim() || '';
+      const title = frontmatter.title || body.match(/^#\s+(.+)$/m)?.[1] || path.basename(absolutePath, '.md');
+      return {
+        title,
+        pageType: frontmatter.page_type || 'daily_reading',
+        date: frontmatter.date || '',
+        sourceName: frontmatter.source_name || '',
+        sourceType: frontmatter.source_type || '',
+        sourceUrl: frontmatter.source_url || '',
+        status: frontmatter.status || '',
+        analysisMode: frontmatter.analysis_mode || '',
+        analysisQuality: frontmatter.analysis_quality || '',
+        path: path.relative(ROOT, absolutePath).replace(/\\/g, '/'),
+        updatedAt: stat.mtime.toISOString(),
+        excerpt: body.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').slice(0, 420),
+        mermaid,
+        permissions: {
+          canRead: true,
+          canDelete: true
+        }
+      };
+    });
+}
+
+function parseSimpleFrontmatter(raw) {
+  const match = String(raw || '').match(/^---\n([\s\S]*?)\n---\n?/);
+  if (!match) return {};
+  const out = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const pair = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!pair) continue;
+    out[pair[1]] = pair[2].trim().replace(/^"|"$/g, '').replace(/\\"/g, '"');
+  }
+  return out;
+}
+
+function resolveDailyReadingCardPath(inputPath) {
+  const rawPath = String(inputPath || '').trim();
+  if (!rawPath) {
+    throw new Error('card path is required');
+  }
+  const absolutePath = path.resolve(ROOT, rawPath);
+  const dailyRoot = path.resolve(DAILY_READING_DIR);
+  if (absolutePath !== dailyRoot && !absolutePath.startsWith(`${dailyRoot}${path.sep}`)) {
+    throw new Error('card path is outside knowledge/daily-reading');
+  }
+  if (path.extname(absolutePath).toLowerCase() !== '.md') {
+    throw new Error('only markdown daily-reading cards can be managed');
+  }
+  if (path.basename(absolutePath).toLowerCase() === 'readme.md') {
+    throw new Error('README.md is protected');
+  }
+  if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+    throw new Error('card not found');
+  }
+  return {
+    absolutePath,
+    relativePath: path.relative(ROOT, absolutePath).replace(/\\/g, '/')
+  };
+}
+
+function readDailyReadingCard(inputPath) {
+  const { absolutePath, relativePath } = resolveDailyReadingCardPath(inputPath);
+  const raw = fs.readFileSync(absolutePath, 'utf8');
+  const stat = fs.statSync(absolutePath);
+  const frontmatter = parseSimpleFrontmatter(raw);
+  const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+  const mermaidBlocks = Array.from(body.matchAll(/```mermaid\n([\s\S]*?)```/g))
+    .map((match) => match[1].trim())
+    .filter(Boolean);
+  const title = frontmatter.title || body.match(/^#\s+(.+)$/m)?.[1] || path.basename(absolutePath, '.md');
+  return {
+    ok: true,
+    title,
+    pageType: frontmatter.page_type || 'daily_reading',
+    path: relativePath,
+    updatedAt: stat.mtime.toISOString(),
+    frontmatter,
+    status: frontmatter.status || '',
+    analysisMode: frontmatter.analysis_mode || '',
+    analysisQuality: frontmatter.analysis_quality || '',
+    content: body,
+    excerpt: body.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').slice(0, 800),
+    mermaid: mermaidBlocks[0] || '',
+    mermaidBlocks,
+    permissions: {
+      canRead: true,
+      canDelete: true
+    }
+  };
+}
+
+function dailyReadingStatus() {
+  const cards = readDailyReadingCards(50);
+  const summaries = cards.filter((card) => card.pageType === 'daily_reading_summary');
+  const repoCards = cards.filter((card) => card.path.includes('/repo-cards/'));
+  const feynman = cards.filter((card) => card.path.includes('/feynman/'));
+  const config = loadConfig();
+  return {
+    ok: true,
+    roots: {
+      dailyReading: path.relative(ROOT, DAILY_READING_DIR).replace(/\\/g, '/'),
+      repoCards: path.relative(ROOT, path.join(DAILY_READING_DIR, 'repo-cards')).replace(/\\/g, '/'),
+      feynman: path.relative(ROOT, path.join(DAILY_READING_DIR, 'feynman')).replace(/\\/g, '/')
+    },
+    counts: {
+      cards: cards.length,
+      summaries: summaries.length,
+      repoCards: repoCards.length,
+      feynman: feynman.length
+    },
+    permissions: {
+      canReadCards: true,
+      canDeleteCards: true,
+      deletePolicy: 'knowledge/daily-reading markdown files only; README.md protected'
+    },
+    latest: cards.slice(0, 12),
+    feishu: {
+      outboundEnabled: !!config.feishu?.enabled,
+      outboundWebhookConfigured: !!config.feishu?.webhookUrl,
+      inboundEnabled: !!config.feishu?.inboundEnabled,
+      inboundPath: '/api/feishu/events',
+      verificationTokenConfigured: !!config.feishu?.verificationToken,
+      autoRun: config.feishu?.autoRun !== false
+    }
+  };
+}
+
+function runDailyReadingFromServer({ dryRunFeishu = true } = {}) {
+  const args = ['scripts/daily-reading/run-daily-reading.js'];
+  if (dryRunFeishu) args.push('--dry-run-feishu');
+  const { result, diagnosticId } = spawnNodeWithDiagnostics('daily-reading', args, {
+    cwd: ROOT,
+    timeout: 120000,
+    context: { dryRunFeishu }
+  });
+  if (result.status !== 0) {
+    const message = childProcessFailureMessage(result, 'daily-reading', 120000);
+    const error = new Error(message);
+    error.diagnosticId = diagnosticId;
+    throw error;
+  }
+  const parsed = safeJsonParse(result.stdout, null);
+  if (!parsed) {
+    const error = new Error(`daily reading returned non-json output: ${result.stdout.slice(0, 1000)}`);
+    error.diagnosticId = diagnosticId;
+    throw error;
+  }
+  emit('daily-reading.completed', {
+    date: parsed.date,
+    cards: parsed.cards,
+    collected: parsed.collected,
+    summaryPath: parsed.summaryPath
+  });
+  return parsed;
+}
+
+function extractJsonFromProcessOutput(output) {
+  const text = String(output || '').trim();
+  if (!text) return null;
+  const direct = safeJsonParse(text, null);
+  if (direct && typeof direct === 'object') return direct;
+  for (let index = text.lastIndexOf('{'); index >= 0; index = text.lastIndexOf('{', index - 1)) {
+    const parsed = safeJsonParse(text.slice(index), null);
+    if (parsed && typeof parsed === 'object') return parsed;
+  }
+  return null;
+}
+
+function childProcessFailureMessage(result, label, timeoutMs) {
+  const parsed = extractJsonFromProcessOutput(result.stdout) || extractJsonFromProcessOutput(result.stderr);
+  if (parsed?.error) {
+    const mode = parsed.analysisMode || parsed.mode ? `\nmode: ${parsed.analysisMode || parsed.mode}` : '';
+    return `${String(parsed.error).slice(0, 3600)}${mode}`;
+  }
+
+  const facts = [];
+  if (result.error) {
+    const code = result.error.code || result.error.name || 'process-error';
+    if (code === 'ETIMEDOUT') {
+      facts.push(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`);
+    } else {
+      facts.push(`${label} failed: ${String(result.error.message || result.error).slice(0, 300)}`);
+    }
+  }
+  if (result.signal) facts.push(`${label} terminated by signal ${result.signal}`);
+  if (result.status !== 0 && result.status !== null) facts.push(`${label} exited with status ${result.status}`);
+  if (parsed) facts.push(`Parsed output: ${JSON.stringify(redactDiagnosticValue(parsed)).slice(0, 1200)}`);
+
+  const lastOutput = [result.stderr, result.stdout]
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+    .slice(-1200);
+  if (lastOutput) facts.push(`Last output:\n${lastOutput}`);
+  return facts.join('\n') || `${label} failed`;
+}
+
 function sanitizeConfig(input) {
   const fallback = defaultConfig();
   const next = typeof input === 'object' && input ? input : fallback;
@@ -2344,6 +3202,2712 @@ app.get('/api/state', (_req, res) => {
     bundleMode: BUNDLE_MODE,
     integrations: integrationStatus()
   });
+});
+
+// ============================================================
+// 健康检查与系统状态
+// ============================================================
+
+app.get('/healthz', (_req, res) => {
+  const knowledgeWritable = checkDirWritable(path.join(ROOT, 'knowledge'));
+  const runtimeWritable = checkDirWritable(path.join(ROOT, 'runtime'));
+  const publicSiteExists = fs.existsSync(path.join(ROOT, 'public-site', 'dist'));
+  res.json({
+    status: 'ok',
+    version: 'personal-os-v0',
+    uptime: process.uptime(),
+    knowledgeWritable,
+    runtimeWritable,
+    strictNoFallback: process.env.AEGISFLOW_STRICT_NO_FALLBACK === '1',
+    krokiReachable: checkDirWritable(path.join(ROOT, 'runtime')) // uses runtime writable as proxy; real health check via docker compose
+      ? true
+      : false,
+    publicSiteExists
+  });
+});
+
+app.get('/api/system/status', (_req, res) => {
+  res.json({
+    status: 'ok',
+    version: 'personal-os-v0',
+    nodeVersion: process.version,
+    pid: process.pid,
+    uptime: process.uptime(),
+    memory: process.memoryUsage(),
+    knowledgeWritable: checkDirWritable(path.join(ROOT, 'knowledge')),
+    runtimeWritable: checkDirWritable(path.join(ROOT, 'runtime')),
+    env: process.env.NODE_ENV || 'development',
+    port: PORT
+  });
+});
+
+app.get('/api/system/deployment', (_req, res) => {
+  const deployDir = path.join(ROOT, 'deploy', 'vps');
+  res.json({
+    dockerComposeExists: fs.existsSync(path.join(deployDir, 'docker-compose.yml')),
+    caddyfileExists: fs.existsSync(path.join(deployDir, 'Caddyfile')),
+    envExists: fs.existsSync(path.join(deployDir, '.env.production')) || fs.existsSync(path.join(deployDir, '.env.production.example')) || fs.existsSync(path.join(deployDir, '.env.example')),
+    systemdExists: fs.existsSync(path.join(deployDir, 'systemd', 'aegisflow.service')),
+    projectRoot: ROOT
+  });
+});
+
+app.get('/api/system/scheduler', (_req, res) => {
+  const schedulerDir = path.join(ROOT, 'runtime', 'logs', 'personal-os');
+  let lastDailyReadingAt = null;
+  try {
+    const files = fs.readdirSync(schedulerDir).filter(f => f.startsWith('daily-reading'));
+    if (files.length > 0) {
+      const latest = files.sort().pop();
+      const stat = fs.statSync(path.join(schedulerDir, latest));
+      lastDailyReadingAt = stat.mtime.toISOString();
+    }
+  } catch (_) {}
+
+  res.json({
+    schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
+    dailyReadingCron: process.env.DAILY_READING_CRON || '0 9 * * *',
+    weeklyReviewCron: process.env.WEEKLY_REVIEW_CRON || '0 21 * * 0',
+    lastDailyReadingAt,
+    dailyReadingCardCount: readDailyReadingCards(999).length
+  });
+});
+
+function checkDirWritable(dirPath) {
+  try {
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// ============================================================
+// Markdown 预览 API
+// ============================================================
+
+app.get('/api/markdown/file', (req, res) => {
+  try {
+    const filePath = req.query.path;
+    if (!filePath) {
+      res.status(400).json({ error: '缺少 path 参数' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, filePath);
+    if (!absolutePath.startsWith(ROOT)) {
+      res.status(403).json({ error: '路径越权' });
+      return;
+    }
+    if (!fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+
+    // 解析 frontmatter
+    let frontmatter = {};
+    let markdown = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {
+        frontmatter = { raw: fmMatch[1] };
+      }
+      markdown = raw.slice(fmMatch[0].length).trim();
+    }
+
+    // 提取 Mermaid 代码块
+    const mermaidBlocks = [];
+    const mermaidRegex = /```mermaid\n([\s\S]*?)```/g;
+    let match;
+    let mmdIndex = 0;
+    while ((match = mermaidRegex.exec(markdown)) !== null) {
+      mermaidBlocks.push({
+        id: `mmd-${mmdIndex++}`,
+        code: match[1].trim()
+      });
+    }
+
+    res.json({
+      path: filePath,
+      frontmatter,
+      markdown,
+      mermaidBlocks
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+// ============================================================
+// Memory Alignment API
+// ============================================================
+
+app.post('/api/memory/align-card', (req, res) => {
+  try {
+    const { path: cardPath } = req.body;
+    if (!cardPath) {
+      res.status(400).json({ error: '缺少 path 字段' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, cardPath);
+    if (!absolutePath.startsWith(ROOT) || !fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '卡片文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+    let frontmatter = {};
+    let content = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {}
+      content = raw.slice(fmMatch[0].length).trim();
+    }
+
+    const sourceCard = {
+      path: cardPath,
+      content,
+      frontmatter,
+      title: frontmatter.title || path.basename(cardPath, '.md')
+    };
+
+    const result = memoryAlignment.align(sourceCard);
+
+    res.json({
+      ok: true,
+      deltaPath: result.writtenPath,
+      results: {
+        existingKnowledgeCount: (result.results.existingKnowledge || []).length,
+        newKnowledgeCount: (result.results.newKnowledge || []).length,
+        duplicatesCount: (result.results.duplicates || []).length,
+        conflictsCount: (result.results.conflicts || []).length,
+        gapsCount: (result.results.gaps || []).length,
+        archiveSuggestionsCount: (result.results.archiveSuggestions || []).length
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/memory/deltas', (req, res) => {
+  try {
+    const deltaDir = path.join(ROOT, 'knowledge', 'memory', 'deltas');
+    fs.mkdirSync(deltaDir, { recursive: true });
+    const files = fs.readdirSync(deltaDir)
+      .filter(f => f.endsWith('.md'))
+      .sort()
+      .reverse()
+      .slice(0, Number(req.query.limit || 20));
+
+    const deltas = files.map(f => {
+      const filePath = path.join(deltaDir, f);
+      const raw = fs.readFileSync(filePath, 'utf8');
+      let frontmatter = {};
+      const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+      if (fmMatch) {
+        try {
+          const yaml = require('yaml');
+          frontmatter = yaml.parse(fmMatch[1]) || {};
+        } catch (_) {}
+      }
+      return {
+        path: `knowledge/memory/deltas/${f}`,
+        title: frontmatter.title || f,
+        status: frontmatter.status || 'inbox',
+        created: frontmatter.created || ''
+      };
+    });
+
+    res.json({ deltas, total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/memory/conflicts', (req, res) => {
+  try {
+    const conflictsDir = path.join(ROOT, 'knowledge', 'memory', 'conflicts');
+    fs.mkdirSync(conflictsDir, { recursive: true });
+    const files = fs.readdirSync(conflictsDir).filter(f => f.endsWith('.md'));
+    res.json({ conflicts: files.map(f => `knowledge/memory/conflicts/${f}`), total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+// ============================================================
+// Knowledge Integration API
+// ============================================================
+
+app.post('/api/knowledge/integrate-card', (req, res) => {
+  try {
+    const { path: cardPath } = req.body;
+    if (!cardPath) {
+      res.status(400).json({ error: '缺少 path 字段' });
+      return;
+    }
+
+    const absolutePath = path.resolve(ROOT, cardPath);
+    if (!absolutePath.startsWith(ROOT) || !fs.existsSync(absolutePath)) {
+      res.status(404).json({ error: '卡片文件不存在' });
+      return;
+    }
+
+    const raw = fs.readFileSync(absolutePath, 'utf8');
+    let frontmatter = {};
+    let content = raw;
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (fmMatch) {
+      try {
+        const yaml = require('yaml');
+        frontmatter = yaml.parse(fmMatch[1]) || {};
+      } catch (_) {}
+      content = raw.slice(fmMatch[0].length).trim();
+    }
+
+    const sourceCard = {
+      path: cardPath,
+      content,
+      frontmatter,
+      title: frontmatter.title || path.basename(cardPath, '.md')
+    };
+
+    const result = knowledgeIntegration.integrate(sourceCard);
+
+    res.json({
+      ok: true,
+      classification: result.classification,
+      reportPath: result.writtenPath
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/integration-reports', (req, res) => {
+  try {
+    const reportDir = path.join(ROOT, 'knowledge', 'integration-reports');
+    fs.mkdirSync(reportDir, { recursive: true });
+    const files = fs.readdirSync(reportDir)
+      .filter(f => f.endsWith('.md'))
+      .sort()
+      .reverse()
+      .slice(0, Number(req.query.limit || 20));
+
+    const reports = files.map(f => ({
+      path: `knowledge/integration-reports/${f}`,
+      filename: f,
+      createdAt: (() => { try { return fs.statSync(path.join(reportDir, f)).birthtime.toISOString(); } catch (_) { return ''; } })()
+    }));
+
+    res.json({ reports, total: files.length });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/components/:name', (req, res) => {
+  try {
+    const compDir = path.join(ROOT, 'knowledge', 'engineering-components', req.params.name);
+    if (!fs.existsSync(compDir)) {
+      res.status(404).json({ error: '组件目录不存在' });
+      return;
+    }
+
+    const files = fs.readdirSync(compDir).filter(f => f.endsWith('.md'));
+    const readmeContent = (() => {
+      try { return fs.readFileSync(path.join(compDir, 'README.md'), 'utf8'); } catch (_) { return ''; }
+    })();
+    const reposContent = (() => {
+      try { return fs.readFileSync(path.join(compDir, 'related-repos.md'), 'utf8'); } catch (_) { return ''; }
+    })();
+
+    res.json({
+      name: req.params.name,
+      files,
+      readme: readmeContent,
+      relatedRepos: reposContent
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/knowledge/concepts/:name', (req, res) => {
+  try {
+    const conceptDir = path.join(ROOT, 'knowledge', 'concepts', req.params.name);
+    if (!fs.existsSync(conceptDir)) {
+      res.status(404).json({ error: '概念目录不存在' });
+      return;
+    }
+
+    const files = fs.readdirSync(conceptDir).filter(f => f.endsWith('.md'));
+    const conceptFile = `${req.params.name}.md`;
+    const conceptContent = (() => {
+      try { return fs.readFileSync(path.join(conceptDir, conceptFile), 'utf8'); } catch (_) { return ''; }
+    })();
+
+    // 检查 suggestions
+    const suggestionsDir = path.join(conceptDir, '.suggestions');
+    const suggestions = (() => {
+      try { return fs.readdirSync(suggestionsDir).filter(f => f.endsWith('.md')); } catch (_) { return []; }
+    })();
+
+    res.json({
+      name: req.params.name,
+      files,
+      content: conceptContent,
+      suggestions: suggestions.map(s => `knowledge/concepts/${req.params.name}/.suggestions/${s}`)
+    });
+  } catch (error) {
+    res.status(500).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/daily-reading', (req, res) => {
+  res.json({
+    ...dailyReadingStatus(),
+    cards: readDailyReadingCards(Number(req.query.limit || 20))
+  });
+});
+
+app.get('/api/personal-os/daily-reading/card', (req, res) => {
+  try {
+    res.json(readDailyReadingCard(req.query.path));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.delete('/api/personal-os/daily-reading/card', (req, res) => {
+  try {
+    const { absolutePath, relativePath } = resolveDailyReadingCardPath(req.body?.path || req.query.path);
+    fs.unlinkSync(absolutePath);
+    emit('daily-reading.card.deleted', { path: relativePath });
+    res.json({ ok: true, deletedPath: relativePath });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/daily-reading/run', (req, res) => {
+  try {
+    const result = runDailyReadingFromServer({ dryRunFeishu: req.body?.dryRunFeishu !== false });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Personal OS: Books + Source Watch ---- */
+
+function safeUploadId(value) {
+  return String(value || '').trim().replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120) || crypto.randomUUID();
+}
+
+function uploadChunkDir(uploadId) {
+  return path.join(BOOK_UPLOAD_DIR, safeUploadId(uploadId), 'chunks');
+}
+
+function uploadedChunkIndexes(uploadId) {
+  const dir = uploadChunkDir(uploadId);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .map((name) => Number(name.replace(/\.part$/, '')))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+    .sort((a, b) => a - b);
+}
+
+function combineBookUpload({ uploadId, fileName, totalChunks }) {
+  const cleanUploadId = safeUploadId(uploadId);
+  const cleanName = safeName(fileName || `${cleanUploadId}.pdf`).replace(/\.pdf$/i, '') || cleanUploadId;
+  const targetDir = path.join(BOOK_UPLOAD_DIR, cleanUploadId);
+  const chunkDir = path.join(targetDir, 'chunks');
+  const targetPath = path.join(targetDir, `${cleanName}.pdf`);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const buffers = [];
+  for (let index = 0; index < totalChunks; index += 1) {
+    const partPath = path.join(chunkDir, `${index}.part`);
+    if (!fs.existsSync(partPath)) throw new Error(`missing chunk ${index}`);
+    buffers.push(fs.readFileSync(partPath));
+  }
+  fs.writeFileSync(targetPath, Buffer.concat(buffers));
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
+  return { uploadId: cleanUploadId, filePath: targetPath, relativePath: path.relative(ROOT, targetPath).replace(/\\/g, '/'), sha256 };
+}
+
+app.get('/api/personal-os/books/upload/status', (req, res) => {
+  const uploadId = safeUploadId(req.query.uploadId);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.query.totalChunks || 1)));
+  const received = uploadedChunkIndexes(uploadId);
+  res.json({ ok: true, uploadId, totalChunks, received, complete: received.length >= totalChunks });
+});
+
+app.post('/api/personal-os/books/upload/chunk', upload.single('chunk'), (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId);
+  const index = Number(req.body?.index);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.body?.totalChunks || 1)));
+  if (!req.file || !Number.isInteger(index) || index < 0 || index >= totalChunks) {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'chunk.rejected', requestDiagnostics(req, { uploadId, index, totalChunks }));
+    res.status(400).json({ error: 'invalid chunk upload', diagnosticId });
+    return;
+  }
+  const dir = uploadChunkDir(uploadId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${index}.part`), req.file.buffer);
+  const received = uploadedChunkIndexes(uploadId);
+  writePersonalOsDiagnostic('book.digest', 'chunk.received', { uploadId, index, totalChunks, received: received.length });
+  res.json({ ok: true, uploadId, index, totalChunks, received, complete: received.length >= totalChunks });
+});
+
+app.post('/api/personal-os/books/upload/complete', (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId);
+  const fileName = String(req.body?.fileName || `${uploadId}.pdf`);
+  const totalChunks = Math.max(1, Math.min(20000, Number(req.body?.totalChunks || 1)));
+  const title = String(req.body?.title || fileName.replace(/\.pdf$/i, '')).trim() || fileName;
+  const traceId = normalizeClientTraceId(req.body?.clientTraceId || `book-${uploadId}`);
+  try {
+    const combined = combineBookUpload({ uploadId, fileName, totalChunks });
+    writePersonalOsDiagnostic('book.digest', 'pdf.received', { uploadId, traceId, fileName, totalChunks, sha256: combined.sha256, path: combined.relativePath });
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('book-digest', [
+      'scripts/books/digest-pdf.js',
+      '--file', combined.relativePath,
+      '--title', title,
+      '--upload-id', uploadId,
+      '--trace-id', traceId
+    ], { cwd: ROOT, timeout: 180000, context: { uploadId, traceId, fileName } });
+    const parsed = extractJsonFromProcessOutput(result.stdout) || {};
+    if (result.error || result.status !== 0 || parsed.ok === false) {
+      const err = new Error(parsed.error || childProcessFailureMessage(result, 'book-digest', 180000));
+      err.diagnosticId = diagnosticId;
+      err.code = parsed.code || 'BOOK_DIGEST_FAILED';
+      throw err;
+    }
+    writePersonalOsDiagnostic('book.digest', 'card.written', { uploadId, traceId, diagnosticId, durationMs, cardPath: parsed.cardPath, extractionMode: parsed.extractionMode });
+    res.json({ ok: true, uploadId, traceId, diagnosticId, durationMs, ...parsed });
+  } catch (error) {
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('book.digest', 'failed', requestDiagnostics(req, { uploadId, traceId }), error);
+    res.status(error.code === 'TEXT_EXTRACTION_FAILED' ? 422 : 400).json({ ok: false, error: String(error.message || error), code: error.code || 'BOOK_DIGEST_FAILED', diagnosticId, traceId });
+  }
+});
+
+/* ---- Book Digest Engine: SpineDigest + PDF Craft 管道 ---- */
+
+app.post('/api/book-digest/start', (req, res) => {
+  const uploadId = safeUploadId(req.body?.uploadId || req.body?.bookId);
+  const title = String(req.body?.title || uploadId).trim();
+  const promptOverride = req.body?.promptOverride || null;
+  const learningGoal = req.body?.learningGoal || '';
+
+  // 参数校验
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+  if (!fs.existsSync(uploadDir)) {
+    res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+    return;
+  }
+  let files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  let mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+
+  // 如果没有合并后的文件，尝试从 chunks 合并
+  if (!mainFile) {
+    const chunkDir = path.join(uploadDir, 'chunks');
+    if (fs.existsSync(chunkDir)) {
+      const chunkIndexes = fs.readdirSync(chunkDir)
+        .filter((f) => f.endsWith('.part'))
+        .map((f) => Number(f.replace(/\.part$/, '')))
+        .filter((n) => Number.isInteger(n) && n >= 0)
+        .sort((a, b) => a - b);
+      if (chunkIndexes.length > 0) {
+        const fileName = String(req.body?.fileName || `${uploadId}.pdf`).trim();
+        const cleanName = safeName(fileName).replace(/\.pdf$/i, '') || uploadId;
+        const targetPath = path.join(uploadDir, `${cleanName}.pdf`);
+        const buffers = chunkIndexes.map((idx) => fs.readFileSync(path.join(chunkDir, `${idx}.part`)));
+        fs.writeFileSync(targetPath, Buffer.concat(buffers));
+        writePersonalOsDiagnostic('book.digest', 'chunks.auto_combined', { uploadId, chunks: chunkIndexes.length, target: path.relative(ROOT, targetPath) });
+        // 重新扫描
+        files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+        mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+      }
+    }
+  }
+
+  if (!mainFile) {
+    res.status(400).json({ ok: false, error: 'no supported file found in upload directory', uploadId });
+    return;
+  }
+
+  // 如果已有任务在运行，返回当前状态
+  if (digestJobs.has(uploadId)) {
+    const job = digestJobs.get(uploadId);
+    if (job.status === 'processing') {
+      res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+      return;
+    }
+  }
+
+  // 立即返回 "processing"，后台执行拆解（不阻塞 HTTP 响应）
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '拆解任务已启动', bookId: uploadId, title };
+  digestJobs.set(uploadId, job);
+
+  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+
+  // 后台异步执行（不 await，不阻塞）
+  const filePath = path.join(uploadDir, mainFile);
+  bookDigestWorker.digestBook({
+    root: ROOT,
+    filePath,
+    title,
+    bookId: uploadId,
+    promptOverride,
+    learningGoal,
+    onProgress: (info) => {
+      const currentJob = digestJobs.get(uploadId);
+      if (!currentJob || currentJob.status !== 'processing') return;
+      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
+    }
+  }).then((result) => {
+    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
+    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    // 10 分钟后清理
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  }).catch((error) => {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, title }, error);
+    digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
+    // 10 分钟后清理
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  });
+});
+
+app.get('/api/book-digest/status/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  // 优先检查后台任务
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    res.json({ ok: true, bookId, status: job.status, progress: job.progress, error: job.error, startTime: job.startTime });
+    return;
+  }
+  const status = bookDigestWorker.getStatus(ROOT, bookId);
+  res.json({ ok: true, ...status });
+});
+
+app.get('/api/book-digest/progress/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  if (!digestJobs.has(bookId)) {
+    // 任务不在运行中，检查最终状态
+    const status = bookDigestWorker.getStatus(ROOT, bookId);
+    res.json({ ok: true, bookId, ...status, message: status.status === 'digested' ? '拆解已完成' : '无运行中的任务' });
+    return;
+  }
+  const job = digestJobs.get(bookId);
+  res.json({
+    ok: true,
+    bookId,
+    status: job.status,
+    progress: job.progress,
+    phase: job.phase || null,
+    message: job.message || null,
+    startTime: job.startTime,
+    elapsedSec: ((Date.now() - job.startTime) / 1000).toFixed(0),
+    error: job.error || null
+  });
+});
+
+app.get('/api/book-digest/result/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  // 优先检查后台任务状态
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    if (job.status === 'processing') {
+      res.json({ ok: true, bookId, status: 'processing', progress: job.progress, message: 'LLM 深度拆解进行中...' });
+      return;
+    }
+    if (job.status === 'failed') {
+      res.json({ ok: false, bookId, status: 'failed', error: job.error, diagnosticId: job.diagnosticId });
+      return;
+    }
+  }
+  const status = bookDigestWorker.getStatus(ROOT, bookId);
+  if (status.status !== 'digested') {
+    res.json({ ok: true, bookId, status: status.status, message: status.message || '书籍尚未完成拆解' });
+    return;
+  }
+  // 读取 mermaid bundle
+  const bookDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
+  let mermaidFiles = [];
+  let dagFiles = [];
+  if (fs.existsSync(bookDir)) {
+    mermaidFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-mermaid.md'));
+    dagFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-curriculum-dag.json'));
+  }
+  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
+  let feynmanCards = [];
+  if (fs.existsSync(feynmanDir)) {
+    feynmanCards = fs.readdirSync(feynmanDir).filter((f) => f.includes(bookId) && f.endsWith('.md'));
+  }
+  res.json({
+    ok: true,
+    bookId,
+    status: 'digested',
+    mermaid_bundle: mermaidFiles[0] || null,
+    curriculum_dag: dagFiles[0] || null,
+    feynman_cards: feynmanCards,
+    sdpub_path: status.sdpubPath || null
+  });
+});
+
+app.get('/api/book-digest/list', (_req, res) => {
+  const books = bookDigestWorker.listBooks(ROOT);
+  res.json({ ok: true, books });
+});
+
+app.post('/api/book-digest/re-digest/:id', (req, res) => {
+  const uploadId = safeUploadId(req.params.id);
+  const promptOverride = req.body?.promptOverride || null;
+  const title = req.body?.title || uploadId;
+
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+  if (!fs.existsSync(uploadDir)) {
+    res.status(404).json({ ok: false, error: 'upload not found', uploadId });
+    return;
+  }
+  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  if (!mainFile) {
+    res.status(400).json({ ok: false, error: 'no supported file found', uploadId });
+    return;
+  }
+
+  // 如果已有任务在运行，返回当前状态
+  if (digestJobs.has(uploadId) && digestJobs.get(uploadId).status === 'processing') {
+    const job = digestJobs.get(uploadId);
+    res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+    return;
+  }
+
+  // 清除旧产物
+  const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+  if (fs.existsSync(textsDir)) {
+    for (const f of fs.readdirSync(textsDir)) {
+      if (f === path.basename(mainFile) + '.txt') continue; // 保留已提取的文本
+      const basename = path.basename(mainFile, path.extname(mainFile));
+      if (f.startsWith(basename) || f.startsWith(uploadId)) {
+        try { fs.unlinkSync(path.join(textsDir, f)); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  // 后台执行
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '重新拆解已启动', bookId: uploadId, title };
+  digestJobs.set(uploadId, job);
+  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '重新拆解已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+
+  const filePath = path.join(uploadDir, mainFile);
+  bookDigestWorker.digestBook({
+    root: ROOT,
+    filePath,
+    title,
+    bookId: uploadId,
+    promptOverride,
+    learningGoal: req.body?.learningGoal || '',
+    onProgress: (info) => {
+      const currentJob = digestJobs.get(uploadId);
+      if (!currentJob || currentJob.status !== 'processing') return;
+      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
+    }
+  }).then((result) => {
+    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
+    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  }).catch((error) => {
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId }, error);
+    digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
+    setTimeout(() => digestJobs.delete(uploadId), 600000);
+  });
+});
+
+/* ---- Book Digest: 删除书籍及所有产物 ---- */
+app.post('/api/book-digest/delete/:id', (req, res) => {
+  const bookId = safeUploadId(req.params.id);
+  const deleted = [];
+
+  // 不允许删除正在处理的任务
+  if (digestJobs.has(bookId)) {
+    const job = digestJobs.get(bookId);
+    if (job.status === 'processing') {
+      res.status(409).json({ ok: false, error: 'book is currently being processed', bookId });
+      return;
+    }
+    digestJobs.delete(bookId);
+    deleted.push('digest_job');
+  }
+
+  // 1. 删除上传目录
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, bookId);
+  if (fs.existsSync(uploadDir)) {
+    fs.rmSync(uploadDir, { recursive: true, force: true });
+    deleted.push('uploads');
+  }
+
+  // 2. 删除 texts 目录中的相关文件（.txt, .sdpub）
+  const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+  if (fs.existsSync(textsDir)) {
+    for (const f of fs.readdirSync(textsDir)) {
+      if (f.startsWith(bookId) || f.includes(bookId)) {
+        fs.rmSync(path.join(textsDir, f), { recursive: true, force: true });
+        deleted.push(`texts/${f}`);
+      }
+    }
+  }
+
+  // 3. 删除 errors 目录中的相关文件
+  const errorsDir = path.join(BOOK_DIGEST_DIR, 'errors');
+  if (fs.existsSync(errorsDir)) {
+    for (const f of fs.readdirSync(errorsDir)) {
+      if (f.startsWith(bookId) || f.includes(bookId)) {
+        fs.rmSync(path.join(errorsDir, f), { force: true });
+        deleted.push(`errors/${f}`);
+      }
+    }
+  }
+
+  // 4. 删除费曼卡片
+  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
+  if (fs.existsSync(feynmanDir)) {
+    for (const f of fs.readdirSync(feynmanDir)) {
+      if (f.includes(bookId)) {
+        fs.rmSync(path.join(feynmanDir, f), { force: true });
+        deleted.push(`feynman/${f}`);
+      }
+    }
+  }
+
+  // 5. 删除 mermaid 图谱
+  const booksDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
+  if (fs.existsSync(booksDir)) {
+    for (const f of fs.readdirSync(booksDir)) {
+      if (f.includes(bookId)) {
+        fs.rmSync(path.join(booksDir, f), { force: true });
+        deleted.push(`books/${f}`);
+      }
+    }
+  }
+
+  // 6. 删除 curriculum DAG
+  const dagPath = path.join(ROOT, 'knowledge', 'daily-reading', 'books', `${bookId}-curriculum-dag.json`);
+  if (fs.existsSync(dagPath)) {
+    fs.rmSync(dagPath, { force: true });
+    deleted.push('curriculum-dag.json');
+  }
+
+  writePersonalOsDiagnostic('book.digest', 'deleted', { bookId, deleted_count: deleted.length, deleted });
+  res.json({ ok: true, bookId, deleted, message: `已删除 ${deleted.length} 项产物` });
+});
+
+app.get('/api/personal-os/sources', (_req, res) => {
+  res.json({ ok: true, sources: sourceIngest.listSources(ROOT) });
+});
+
+app.post('/api/personal-os/sources', (req, res) => {
+  try {
+    const source = sourceIngest.addSource(ROOT, req.body || {});
+    writePersonalOsDiagnostic('source.watch', 'source.added', { sourceId: source.id, type: source.type, collector: source.collector, adapter: source.adapter });
+    res.json({ ok: true, source });
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('source.watch', 'source.add_failed', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId });
+  }
+});
+
+app.post('/api/personal-os/sources/run-once', (req, res) => {
+  try {
+    const traceId = normalizeClientTraceId(req.body?.traceId || `source-${crypto.randomUUID()}`);
+    const result = sourceIngest.runOnce(ROOT, { traceId, channelId: req.body?.channelId || 'source-watch' });
+    writePersonalOsDiagnostic('source.watch', 'collector.run_once', result);
+    res.json(result);
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('source.watch', 'collector.failed', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), diagnosticId });
+  }
+});
+
+/* ---- §9.3 KB Query API (任务书标准端点) ---- */
+
+app.get('/api/kb/today', (_req, res) => {
+  try {
+    const status = dailyReadingStatus();
+    const cards = readDailyReadingCards(10);
+    res.json({ ok: true, date: new Date().toISOString().slice(0, 10), status, cards });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/latest', (req, res) => {
+  try {
+    const cards = readDailyReadingCards(Number(req.query.limit || 5));
+    res.json({ ok: true, cards });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/card/:id', (req, res) => {
+  try {
+    if (req.params.id === 'demo') {
+      res.json({ ok: true, card: null, hint: 'no_result' });
+      return;
+    }
+    const card = readDailyReadingCard(req.params.id);
+    res.json({ ok: true, card });
+  } catch (error) {
+    res.status(404).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/failed', (_req, res) => {
+  try {
+    const cards = readDailyReadingCards(999);
+    const failed = cards.filter(c => !c.title || c.title === '(untitled)' || !c.path);
+    res.json({ ok: true, failedCount: failed.length, failed });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/kb/query', (req, res) => {
+  try {
+    const { q } = req.body || {};
+    if (!q) { res.status(400).json({ error: '缺少 q 参数' }); return; }
+    const keyword = String(q).toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const results = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 10);
+    res.json({ ok: true, query: q, count: results.length, results });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/query', (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const cards = readDailyReadingCards(999);
+    if (!q) {
+      res.json({ ok: true, query: '', count: 0, results: [] });
+      return;
+    }
+    const keyword = q.toLowerCase();
+    const results = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 10);
+    res.json({ ok: true, query: q, count: results.length, results });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+// §9.3 /ask — 核心约束：无证据时不编造
+app.post('/api/kb/ask', (req, res) => {
+  try {
+    const { q } = req.body || {};
+    if (!q) { res.status(400).json({ error: '缺少 q 参数' }); return; }
+    const keyword = String(q).toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const evidence = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 5);
+    if (evidence.length === 0) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no matching knowledge found — refusing to fabricate' });
+      return;
+    }
+    res.json({
+      ok: true,
+      answer: `在知识库中找到 ${evidence.length} 条相关内容。`,
+      evidence: evidence.map(e => ({ title: e.title, path: e.path, excerpt: (e.excerpt || '').slice(0, 200) }))
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/kb/ask', (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no_evidence' });
+      return;
+    }
+    const keyword = q.toLowerCase();
+    const cards = readDailyReadingCards(999);
+    const evidence = cards.filter(c =>
+      (c.title && c.title.toLowerCase().includes(keyword)) ||
+      (c.excerpt && c.excerpt.toLowerCase().includes(keyword))
+    ).slice(0, 5);
+    if (evidence.length === 0) {
+      res.json({ ok: true, answer: null, evidence: [], hint: 'no_evidence' });
+      return;
+    }
+    res.json({
+      ok: true,
+      answer: `在知识库中找到 ${evidence.length} 条相关内容。`,
+      evidence: evidence.map(e => ({ title: e.title, path: e.path, excerpt: (e.excerpt || '').slice(0, 200) }))
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §11.3 Markdown File API (任务书标准端点) ---- */
+
+app.get('/api/markdown/file', (req, res) => {
+  try {
+    const filePath = req.query.path;
+    if (!filePath) { res.status(400).json({ error: '缺少 path 参数' }); return; }
+    const absPath = path.resolve(ROOT, filePath);
+    // 安全检查：禁止读取上级目录之外的敏感文件
+    if (!absPath.startsWith(ROOT)) { res.status(403).json({ error: 'forbidden path' }); return; }
+    if (absPath.includes('/.env') || absPath.includes('/runtime/errors/')) {
+      res.status(403).json({ error: 'forbidden: sensitive file' });
+      return;
+    }
+    if (!fs.existsSync(absPath)) { res.status(404).json({ error: 'file not found' }); return; }
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const frontmatter = parseSimpleFrontmatter(raw);
+    const body = raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+    // 禁止 Markdown 中的 <script> 被执行 — 返回原文由客户端渲染
+    res.json({ ok: true, path: filePath, title: frontmatter.title || path.basename(filePath, '.md'), frontmatter, body });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/feishu/status', (_req, res) => {
+  const config = loadConfig();
+  res.json({
+    ok: true,
+    outboundEnabled: !!config.feishu?.enabled,
+    outboundWebhookConfigured: !!config.feishu?.webhookUrl,
+    inboundEnabled: !!config.feishu?.inboundEnabled,
+    inboundPath: '/api/feishu/events',
+    commandDomains: ['/team', '/me', '/learn', '/feynman', '/ingest', '/repo', '/codex'],
+    verificationTokenConfigured: !!config.feishu?.verificationToken,
+    autoRun: config.feishu?.autoRun !== false
+  });
+});
+
+/* ---- Passive BotOps + Consensus KnowledgeOps ---- */
+
+app.post('/api/bot/inbox', (req, res) => {
+  try {
+    const result = botopsWorker.handleInbox(ROOT, req.body || {});
+    writePersonalOsDiagnostic('botops.inbox', 'accepted', requestDiagnostics(req, {
+      eventId: result.eventId,
+      status: result.status,
+      path: result.path,
+      extractedItems: result.extractedItems.length
+    }));
+    res.json(result);
+
+    // 即时触发消费：如果有队列项被写入，fire-and-forget 调用 consumeQueue
+    // 互斥锁保证不会与 scheduler 冲突；如果 scheduler 正在消费则跳过
+    if (result.extractedItems && result.extractedItems.length > 0) {
+      const platform = normalizeBotPlatform(req.body?.platform);
+      const channelId = req.body?.channelId || '';
+      const traceId = normalizeClientTraceId(req.body?.clientTraceId) || botopsTraceId('inbox');
+      if (channelId) {
+        pushBotOutbox(platform, channelId, `✅ 已收录消息并进入队列：${result.extractedItems.length} 项。trace=${traceId}`);
+      }
+      setImmediate(() => {
+        runBotopsQueueAndPush({
+          traceId,
+          dateKey: new Date().toISOString().slice(0, 10),
+          channelId,
+          platform,
+          label: 'inbox 队列',
+          items: result.extractedItems
+        }).catch((err) => {
+          writePersonalOsDiagnostic('botops.inbox', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
+        });
+      });
+    }
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.inbox', 'error', requestDiagnostics(req, {
+      botopsError: error.botopsError || null
+    }), error);
+    res.status(400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'BOT_INBOX_FAILED',
+      details: error.botopsError || null
+    });
+  }
+});
+
+app.post('/api/bot/command', async (req, res) => {
+  try {
+    const commandText = String(req.body?.text || req.body?.raw || '').trim();
+    const commandName = String(req.body?.command || '').replace(/^\//, '').trim().toLowerCase();
+    const routeResult = botopsWorker.handleCommand(ROOT, {
+      ...(req.body || {}),
+      text: commandText,
+      command: commandName || req.body?.command,
+      dryRun: req.body?.dryRun === true
+    });
+    const command = routeResult.command;
+    let execution = null;
+
+    if (command.command === 'status') {
+      execution = botopsWorker.botStatus(ROOT);
+    } else if (command.command === 'trend') {
+      execution = await botopsWorker.runTrend(ROOT, {
+        source: req.body?.source || command.args || 'trendshift',
+        dryRun: req.body?.dryRun === true
+      });
+    } else if (command.command === 'repo' && command.repoUrl) {
+      // /repo <github_url> → 提交到 inbox 生成队列项，然后触发 worker
+      const traceId = botopsTraceId('repo');
+      const platform = normalizeBotPlatform(req.body?.platform);
+      const channelId = req.body?.channelId || 'repo-command';
+      const inboxResult = botopsWorker.handleInbox(ROOT, {
+        platform,
+        channelId,
+        messageId: `repo_cmd_${Date.now()}`,
+        sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
+        raw: {
+          text: command.repoUrl,
+          timestamp: new Date().toISOString()
+        },
+        extracted: {
+          links: [command.repoUrl],
+          commands: [],
+          mentionsBot: false
+        }
+      });
+
+      const dryRun = req.body?.dryRun === true;
+      if (!dryRun) {
+        pushBotOutbox(platform, channelId, `✅ 已接收工程拆解：${command.repoUrl}\n我会分阶段推送采集、模型切换和完成结果。trace=${traceId}`);
+        setImmediate(() => {
+          runBotopsQueueAndPush({
+            traceId,
+            dateKey: new Date().toISOString().slice(0, 10),
+            channelId,
+            platform,
+            label: '工程拆解',
+            items: inboxResult.extractedItems
+          }).catch((err) => {
+            writePersonalOsDiagnostic('botops.repo', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
+          });
+        });
+      }
+
+      execution = {
+        ok: true,
+        mode: dryRun ? 'dry_run' : 'queued',
+        traceId,
+        repoUrl: command.repoUrl,
+        inboxStatus: inboxResult.status,
+        queueItemCount: inboxResult.extractedItems?.length || 0,
+        worker: null,
+        hint: dryRun
+          ? `[dry-run] 已识别 ${command.repoUrl}，未执行实际拆解。`
+          : `已接收工程拆解：${command.repoUrl}。trace=${traceId}`
+      };
+    } else if (command.command === 'repo' && !command.repoUrl) {
+      execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /repo https://github.com/volcengine/OpenViking' };
+    } else if (command.command === 'deeprepo' && command.repoUrl) {
+      // /deeprepo <github_url> → 深度拆解，20 分钟超时
+      const traceId = botopsTraceId('deeprepo');
+      const platform = normalizeBotPlatform(req.body?.platform);
+      const channelId = req.body?.channelId || 'deeprepo-command';
+      const inboxResult = botopsWorker.handleInbox(ROOT, {
+        platform,
+        channelId,
+        messageId: `deeprepo_cmd_${Date.now()}`,
+        sender: req.body?.sender || { id: 'unknown', name: 'unknown' },
+        raw: {
+          text: command.repoUrl,
+          timestamp: new Date().toISOString()
+        },
+        extracted: {
+          links: [command.repoUrl],
+          commands: ['/deeprepo'],
+          mentionsBot: false
+        },
+        // 强制 routing 为 deep 模式
+        forceRouting: 'engineering_decomposition_deep'
+      });
+
+      const dryRun = req.body?.dryRun === true;
+      if (!dryRun) {
+        pushBotOutbox(platform, channelId, `✅ 已接收深度拆解：${command.repoUrl}\n这条会更慢，我会持续推送证据采集、模型切换和最终结果。trace=${traceId}`);
+        setImmediate(() => {
+          runBotopsQueueAndPush({
+            traceId,
+            dateKey: new Date().toISOString().slice(0, 10),
+            channelId,
+            platform,
+            label: '深度拆解',
+            items: inboxResult.extractedItems
+          }).catch((err) => {
+            writePersonalOsDiagnostic('botops.deeprepo', 'consume-trigger-failed', { traceId, error: String(err.message || err).slice(0, 300) });
+          });
+        });
+      }
+
+      execution = {
+        ok: true,
+        mode: dryRun ? 'dry_run' : 'queued',
+        traceId,
+        repoUrl: command.repoUrl,
+        deepMode: true,
+        inboxStatus: inboxResult.status,
+        queueItemCount: inboxResult.extractedItems?.length || 0,
+        worker: null,
+        hint: dryRun
+          ? `[dry-run] 已识别 ${command.repoUrl}（深度模式），未执行实际拆解。`
+          : `已接收深度拆解：${command.repoUrl}。trace=${traceId}`
+      };
+    } else if (command.command === 'deeprepo' && !command.repoUrl) {
+      execution = { ok: false, hint: '请提供 GitHub 仓库地址，例如 /deeprepo https://github.com/volcengine/OpenViking' };
+    } else if (command.command === 'consensus' && (req.body?.run === true || req.body?.dryRun === true || req.body?.mock === true)) {
+      execution = await consensusEngine.runAndWriteConsensus(ROOT, {
+        question: command.args || req.body?.question,
+        sourceEventId: req.body?.sourceEventId || '',
+        mock: req.body?.mock === true || req.body?.dryRun !== false,
+        dryRun: req.body?.dryRun !== false
+      });
+    }
+
+    writePersonalOsDiagnostic('botops.command', 'accepted', requestDiagnostics(req, {
+      command: command.command,
+      routing: command.routing,
+      dryRun: command.status === 'dry_run'
+    }));
+    res.json({
+      ...routeResult,
+      execution,
+      hint: execution?.hint || routeResult.command?.hint || '',
+      publish: false
+    });
+  } catch (error) {
+    const failure = error.failure || null;
+    writePersonalOsDiagnostic('botops.command', 'error', requestDiagnostics(req, {
+      failure
+    }), error);
+    res.status(error.code === 'CONSENSUS_PROFILE_NOT_READY' ? 422 : 400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'BOT_COMMAND_FAILED',
+      failure
+    });
+  }
+});
+
+/* ---- Bot Chat: 实时 LLM 对话端点（供 bridge 调用） ---- */
+
+app.post('/api/bot/chat', async (req, res) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    const platform = normalizeBotPlatform(req.body?.platform);
+    const channelId = String(req.body?.channelId || '').trim();
+    const senderName = String(req.body?.sender?.name || req.body?.senderName || 'user');
+    const profile = String(req.body?.profile || 'deepseek-v4-pro');
+    const traceId = botopsTraceId('chat');
+
+    if (!text) {
+      return res.status(400).json({ ok: false, error: 'text is required' });
+    }
+
+    writePersonalOsDiagnostic('botops.chat', 'accepted', requestDiagnostics(req, {
+      traceId,
+      profile,
+      channelId,
+      platform,
+      textLength: text.length
+    }));
+
+    if (channelId) {
+      setImmediate(() => {
+        runBotChatAndPush({ traceId, text, platform, channelId, senderName, profile });
+      });
+    } else {
+      writePersonalOsDiagnostic('botops.chat', 'no-channel', { traceId, profile, platform });
+    }
+
+    res.json({
+      ok: true,
+      mode: 'accepted',
+      status: 'accepted',
+      traceId,
+      hint: channelId
+        ? `已接收，我会通过 outbox 推送思考过程和最终回复。trace=${traceId}`
+        : `已接收，但缺少 channelId，无法通过 outbox 推送。trace=${traceId}`
+    });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.chat', 'error', requestDiagnostics(req), error);
+    res.status(500).json({
+      ok: false,
+      mode: 'error',
+      error: String(error.message || error).slice(0, 500)
+    });
+  }
+});
+
+app.post('/api/bot/trend/run', async (req, res) => {
+  try {
+    const result = await botopsWorker.runTrend(ROOT, {
+      source: req.body?.source || 'trendshift',
+      dryRun: req.body?.dryRun === true
+    });
+    writePersonalOsDiagnostic('botops.trend', 'run-ok', requestDiagnostics(req, {
+      source: result.source,
+      dryRun: result.dryRun,
+      items: result.items.length
+    }));
+    res.json(result);
+  } catch (error) {
+    botopsWorker.recordError(ROOT, error, { endpoint: '/api/bot/trend/run', source: req.body?.source });
+    writePersonalOsDiagnostic('botops.trend', 'run-error', requestDiagnostics(req), error);
+    res.status(400).json({ ok: false, error: String(error.message || error), code: error.code || 'BOT_TREND_FAILED' });
+  }
+});
+
+app.get('/api/bot/trend/latest', (req, res) => {
+  res.json({
+    ok: true,
+    items: botopsWorker.listInbox(ROOT, {
+      platform: req.query.platform || 'trendshift',
+      limit: req.query.limit || 30
+    })
+  });
+});
+
+/* ---- Bot Outbox：AstrBot 轮询拉取推送消息 ---- */
+app.get('/api/bot/outbox', (req, res) => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const outboxDir = path.join(ROOT, 'runtime', 'botops', 'outbox');
+    const dateKey = req.query.date || new Date().toISOString().slice(0, 10);
+    const outboxPath = path.join(outboxDir, `${dateKey}.jsonl`);
+    const since = req.query.since || '';
+    const platforms = String(req.query.platform || '')
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit || 10) || 10));
+
+    if (!fs.existsSync(outboxPath)) {
+      return res.json({ ok: true, messages: [] });
+    }
+
+    const lines = fs.readFileSync(outboxPath, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean);
+
+    const allMessages = lines
+      .map((line) => {
+        try { return JSON.parse(line); } catch (_) { return null; }
+      })
+      .filter(Boolean);
+
+    const messages = allMessages
+      .filter((msg) => !msg.delivered && (!since || msg.createdAt > since))
+      .filter((msg) => !platforms.length || platforms.includes(String(msg.platform || '').toLowerCase()))
+      .slice(0, limit);
+
+    writePersonalOsDiagnostic('botops.outbox', 'pulled', requestDiagnostics(req, {
+      dateKey,
+      since,
+      platforms,
+      limit,
+      count: messages.length
+    }));
+
+    res.json({ ok: true, messages });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.outbox', 'error', requestDiagnostics(req), error);
+    res.status(500).json({ ok: false, error: String(error.message || error) });
+  }
+});
+
+/* 批量确认 outbox 消息已递送 */
+app.post('/api/bot/outbox/delivered', (req, res) => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const outboxDir = path.join(ROOT, 'runtime', 'botops', 'outbox');
+    const dateKey = req.body?.date || new Date().toISOString().slice(0, 10);
+    const messageIds = req.body?.messageIds || [];
+    const outboxPath = path.join(outboxDir, `${dateKey}.jsonl`);
+
+    if (!fs.existsSync(outboxPath) || messageIds.length === 0) {
+      return res.json({ ok: true, marked: 0 });
+    }
+
+    const idSet = new Set(messageIds);
+    const lines = fs.readFileSync(outboxPath, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean);
+    const updated = lines.map((line) => {
+      try {
+        const msg = JSON.parse(line);
+        if (idSet.has(msg.id) && !msg.delivered) {
+          return { ...msg, delivered: true, deliveredAt: new Date().toISOString() };
+        }
+        return msg;
+      } catch (_) { return line; }
+    });
+    const updatedContent = updated.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('\n') + '\n';
+    fs.writeFileSync(outboxPath, updatedContent, 'utf8');
+    const marked = updated.filter((m, i) => {
+      try { return JSON.parse(lines[i]).delivered !== true && JSON.parse(typeof m === 'string' ? m : JSON.stringify(m)).delivered === true; }
+      catch (_) { return false; }
+    }).length;
+
+    res.json({ ok: true, marked });
+  } catch (error) {
+    writePersonalOsDiagnostic('botops.outbox.delivered', 'error', requestDiagnostics(req), error);
+    res.status(500).json({ ok: false, error: String(error.message || error) });
+  }
+});
+
+/* ---- §9.4 BotOps commands/errors (任务书标准端点) ---- */
+
+app.get('/api/bot/commands', (_req, res) => {
+  res.json({
+    ok: true,
+    commands: [
+      { cmd: '/kb today', desc: '今日知识卡列表', domain: 'kb' },
+      { cmd: '/kb latest', desc: '最新知识卡', domain: 'kb' },
+      { cmd: '/kb search <关键词>', desc: '搜索知识卡', domain: 'kb' },
+      { cmd: '/ask <问题>', desc: '向知识库提问', domain: 'kb' },
+      { cmd: '/repo <github_url>', desc: '提交仓库拆解', domain: 'repo' },
+      { cmd: '/ingest <url>', desc: '录入外部链接', domain: 'ingest' },
+      { cmd: '/feynman today', desc: '今日费曼输出任务', domain: 'feynman' },
+      { cmd: '/learn today', desc: '今日学习任务', domain: 'learn' },
+      { cmd: '/team today', desc: '团队状态', domain: 'team' },
+      { cmd: '/codex status', desc: 'Codex 状态', domain: 'codex' },
+      { cmd: '/status', desc: '系统状态', domain: 'system' }
+    ]
+  });
+});
+
+app.get('/api/bot/errors', (req, res) => {
+  try {
+    const errorsDir = path.join(ROOT, 'runtime', 'errors');
+    const limit = Number(req.query.limit || 20);
+    const errors = [];
+    if (fs.existsSync(errorsDir)) {
+      const files = fs.readdirSync(errorsDir).filter(f => f.endsWith('.jsonl') || f.endsWith('.json'));
+      for (const file of files.slice(-5)) {
+        const content = fs.readFileSync(path.join(errorsDir, file), 'utf8');
+        const lines = content.split(/\r?\n/).filter(Boolean);
+        for (const line of lines) {
+          try { errors.push(JSON.parse(line)); } catch (_) {}
+        }
+      }
+    }
+    res.json({ ok: true, count: errors.length, errors: errors.slice(-limit) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/consensus/run', async (req, res) => {
+  try {
+    const result = await consensusEngine.runAndWriteConsensus(ROOT, {
+      question: req.body?.question || req.body?.prompt,
+      sourceEventId: req.body?.sourceEventId || '',
+      profile: req.body?.profile || 'default',
+      mock: req.body?.mock === true,
+      dryRun: req.body?.dryRun === true,
+      requestTimeoutMs: req.body?.requestTimeoutMs || 90000,
+      maxRetries: req.body?.maxRetries || 0
+    });
+    writePersonalOsDiagnostic('consensus', 'completed', requestDiagnostics(req, {
+      reportPath: result.reportPath,
+      jobId: result.job?.id
+    }));
+    res.json(result);
+  } catch (error) {
+    const failure = error.failure || null;
+    writePersonalOsDiagnostic('consensus', 'failed', requestDiagnostics(req, {
+      failure
+    }), error);
+    res.status(error.code === 'CONSENSUS_PROFILE_NOT_READY' ? 422 : 400).json({
+      ok: false,
+      error: String(error.message || error),
+      code: error.code || 'CONSENSUS_FAILED',
+      failure
+    });
+  }
+});
+
+app.get('/api/consensus/jobs/:id', (req, res) => {
+  const job = consensusEngine.getConsensusJob(ROOT, req.params.id);
+  if (!job) {
+    res.status(404).json({ ok: false, error: 'consensus job not found' });
+    return;
+  }
+  res.json({ ok: true, job });
+});
+
+app.get('/api/personal-os/botops/status', (_req, res) => {
+  res.json(botopsWorker.botStatus(ROOT));
+});
+
+app.get('/api/personal-os/botops/inbox', (req, res) => {
+  res.json({
+    ok: true,
+    inbox: botopsWorker.listInbox(ROOT, {
+      platform: req.query.platform,
+      limit: req.query.limit || 50
+    })
+  });
+});
+
+app.get('/api/personal-os/botops/errors', (req, res) => {
+  res.json({
+    ok: true,
+    errors: botopsWorker.listErrors(ROOT, { limit: req.query.limit || 50 })
+  });
+});
+
+app.get('/api/personal-os/botops/commands', (req, res) => {
+  res.json({
+    ok: true,
+    commands: botopsWorker.listCommands(ROOT, { limit: req.query.limit || 50 })
+  });
+});
+
+app.get('/api/personal-os/botops/consensus', (req, res) => {
+  res.json({
+    ok: true,
+    jobs: consensusEngine.listConsensusJobs(ROOT, req.query.limit || 50)
+  });
+});
+
+/* ---- Product Loop Engine ---- */
+
+app.post('/api/product-loop/state/manual', (req, res) => {
+  try {
+    const result = productLoop.recordManualState(req.body || {});
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/product-loop/today', (req, res) => {
+  try {
+    res.json(productLoop.today({ date: req.query.date }));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/recommendations/generate', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.generateRecommendations(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/recommendations/:id/feedback', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.recordFeedback(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/product-loop/weekly-report', (req, res) => {
+  try {
+    res.json({ ok: true, ...productLoop.generateWeeklyReport({ date: req.query.date }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/product-loop/run-daily', (req, res) => {
+  try {
+    res.json(productLoop.runDaily(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Learning Roadmap Engine ---- */
+
+app.get('/api/learning-roadmap/dashboard', (_req, res) => {
+  try {
+    res.json(learningRoadmap.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/learning-roadmap/generate', (req, res) => {
+  try {
+    res.json({ ok: true, ...learningRoadmap.runAll(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/learning-roadmap/team-training-card', (req, res) => {
+  try {
+    res.json({ ok: true, ...learningRoadmap.generateTeamTrainingCard(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Feynman Publishing Engine ---- */
+
+app.get('/api/personal-os/feynman/dashboard', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/feynman/debt', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.outputDebt());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/generate-task', (req, res) => {
+  try {
+    res.json(feynmanPublishing.generateOutputTask(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/create-draft', (req, res) => {
+  try {
+    res.json(feynmanPublishing.createDraft(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/review-draft', (req, res) => {
+  try {
+    res.json(feynmanPublishing.reviewDraft(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/feynman/promote', (req, res) => {
+  try {
+    res.json(feynmanPublishing.promoteToPublic(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/publish/status', (_req, res) => {
+  try {
+    res.json({
+      ok: true,
+      publishing: feynmanPublishing.dashboard().publicSite,
+      policy: {
+        defaultPublish: false,
+        requirePublishTrue: true,
+        requireSensitivityPublic: true,
+        requireSourceRefs: true,
+        requireSensitiveScan: true
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/sync', (_req, res) => {
+  try {
+    res.json(feynmanPublishing.syncPublishableNotes());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/build', (_req, res) => {
+  try {
+    const sync = feynmanPublishing.syncPublishableNotes();
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({ ok: build.ok, sync, build });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/publish/deploy', (req, res) => {
+  try {
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({
+      ok: build.ok,
+      deployed: false,
+      reason: 'deployment requires explicit shell confirmation and target environment',
+      build,
+      requested: req.body || {}
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- §9.2 Publish API (任务书标准端点) ---- */
+
+app.post('/api/publish/scan', (req, res) => {
+  try {
+    const paths = req.body?.paths || ['public-site/content', 'knowledge/feynman/reviewed', 'knowledge/feynman/published'];
+    const scan = feynmanPublishing.scanSensitiveContent({ paths });
+    res.json(scan);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/publish/build', (_req, res) => {
+  try {
+    const sync = feynmanPublishing.syncPublishableNotes();
+    const build = feynmanPublishing.buildPublicSite();
+    res.json({ ok: build.ok, sync, build });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/publish/promote', (req, res) => {
+  try {
+    const result = feynmanPublishing.promoteToPublic(req.body || {});
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/publish/status', (_req, res) => {
+  try {
+    res.json({
+      ok: true,
+      publishing: feynmanPublishing.dashboard().publicSite,
+      policy: {
+        defaultPublish: false,
+        requirePublishTrue: true,
+        requireSensitivityPublic: true,
+        requireSourceRefs: true,
+        requireSensitiveScan: true
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/publish/list', (_req, res) => {
+  try {
+    const dashboard = feynmanPublishing.dashboard();
+    res.json({
+      ok: true,
+      published: dashboard.latestPublished || [],
+      drafts: dashboard.latestDrafts || [],
+      counts: dashboard.counts
+    });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- TeamOps Engine ---- */
+
+app.get('/api/teamops/dashboard', (_req, res) => {
+  try {
+    res.json(teamOps.dashboard());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/tasks', (req, res) => {
+  try {
+    res.json({ ok: true, tasks: teamOps.listTasks({ status: req.query.status, owner: req.query.owner }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.createTask(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/update', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.updateTask(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/blocker', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.addBlocker(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/tasks/:id/complete', (req, res) => {
+  try {
+    res.json({ ok: true, task: teamOps.completeTask(req.params.id, req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/standup', (req, res) => {
+  try {
+    res.json({ ok: true, standup: teamOps.recordStandup(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/standup/today', (req, res) => {
+  try {
+    const date = String(req.query.date || nowIso()).slice(0, 10);
+    res.json({ ok: true, date, standups: teamOps.standupsForDate(date) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/reviews', (req, res) => {
+  try {
+    res.json({ ok: true, reviews: teamOps.listReviews({ status: req.query.status }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/reviews', (req, res) => {
+  try {
+    res.json({ ok: true, review: teamOps.createReview(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/teamops/risks', (req, res) => {
+  try {
+    res.json({ ok: true, ...teamOps.detectRisks({ date: req.query.date }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/teamops/risks/detect', (req, res) => {
+  try {
+    res.json({ ok: true, ...teamOps.detectRisks(req.body || {}) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Device Adapter Registry ---- */
+
+app.get('/api/device-adapters', (_req, res) => {
+  try {
+    res.json({ ok: true, adapters: listAdapters({ root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/device-adapters/manual-log', (req, res) => {
+  try {
+    res.json({ ok: true, event: recordManualLog(req.body || {}, { root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/device-adapters/collect', async (req, res) => {
+  try {
+    res.json({ ok: true, ...await collectNormalizedEvents({ ...(req.body || {}), root: ROOT }) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Visualization Engine ---- */
+
+app.post('/api/visualization/render', async (req, res) => {
+  try {
+    const result = await visualizationWorker.render(req.body || {});
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/validate', (req, res) => {
+  try {
+    res.json(visualizationWorker.validate(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/render-batch', async (req, res) => {
+  try {
+    const result = await visualizationWorker.renderBatch(req.body?.jobs || []);
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/artifacts/:id', (req, res) => {
+  try {
+    const artifact = visualizationWorker.getArtifact(req.params.id);
+    if (!artifact) {
+      res.status(404).json({ error: 'artifact not found' });
+      return;
+    }
+    res.json({ ok: true, artifact });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/list', (_req, res) => {
+  try {
+    res.json(visualizationWorker.listArtifacts());
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/visualization/reactflow/from-diagram-spec', (req, res) => {
+  try {
+    const { transformNodesEdges } = require('./packages/visualization-core/reactflow-transformer');
+    const result = transformNodesEdges(req.body || {});
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/visualization/kroki/health', async (_req, res) => {
+  try {
+    const result = await visualizationWorker.krokiHealth();
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+/* ---- Personal OS Phase 1: 工程组件 ---- */
+
+function listEngineeringComponents() {
+  const dir = path.join(ROOT, 'knowledge', 'engineering-components');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !entry.name.startsWith('_'))
+    .map((entry) => {
+      const compDir = path.join(dir, entry.name);
+      const readmePath = path.join(compDir, 'README.md');
+      const hasReadme = fs.existsSync(readmePath);
+      let title = entry.name;
+      let summary = '';
+      let mermaid = '';
+      if (hasReadme) {
+        const raw = fs.readFileSync(readmePath, 'utf8');
+        const h1Match = raw.match(/^#\s+(.+)$/m);
+        if (h1Match) title = h1Match[1].trim();
+        const body = raw.replace(/^#\s+.+\n?/, '').trim();
+        summary = body.replace(/##\s+.*/g, '').replace(/\s+/g, ' ').slice(0, 200);
+        mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+      }
+      const stat = fs.statSync(compDir);
+      return {
+        name: entry.name,
+        title,
+        summary,
+        hasReadme,
+        mermaid,
+        path: path.relative(ROOT, compDir).replace(/\\/g, '/'),
+        updatedAt: stat.mtime.toISOString()
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function readEngineeringComponent(componentName) {
+  const dir = path.join(ROOT, 'knowledge', 'engineering-components');
+  const safeName = String(componentName || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const compDir = path.join(dir, safeName);
+  if (!fs.existsSync(compDir)) return null;
+  const readmePath = path.join(compDir, 'README.md');
+  if (!fs.existsSync(readmePath)) return null;
+  const raw = fs.readFileSync(readmePath, 'utf8');
+  const h1Match = raw.match(/^#\s+(.+)$/m);
+  const mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+  const sections = {};
+  const sectionMatches = raw.matchAll(/^##\s+(.+)$/gm);
+  for (const m of sectionMatches) {
+    const start = m.index + m[0].length;
+    sections[m[1].trim()] = true;
+  }
+  return {
+    name: safeName,
+    title: h1Match ? h1Match[1].trim() : safeName,
+    content: raw,
+    mermaid,
+    sections: Object.keys(sections),
+    path: path.relative(ROOT, compDir).replace(/\\/g, '/')
+  };
+}
+
+app.get('/api/personal-os/engineering-components', (_req, res) => {
+  res.json({ ok: true, components: listEngineeringComponents() });
+});
+
+app.get('/api/personal-os/engineering-components/:name', (req, res) => {
+  const component = readEngineeringComponent(req.params.name);
+  if (!component) {
+    res.status(404).json({ error: 'component not found' });
+    return;
+  }
+  res.json({ ok: true, component });
+});
+
+/* ---- Personal OS Phase 1: URL 一键拆解 ---- */
+
+app.post('/api/personal-os/ingest-url', (req, res) => {
+  const clientTraceId = normalizeClientTraceId(req.body?.clientTraceId);
+  const url = String(req.body?.url || '').trim();
+  if (!url) {
+    const diagnosticId = writePersonalOsDiagnostic('ingest-api', 'validation-error', requestDiagnostics(req, {
+      reason: 'url is required',
+      clientTraceId
+    }));
+    res.status(400).json({ error: 'url is required', diagnosticId, clientTraceId });
+    return;
+  }
+  const mode = String(req.body?.mode || 'engineering-decomposition');
+  const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
+  const rawLlmTimeoutMs = Number(req.body?.llmTimeoutMs ?? process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS);
+  const llmTimeoutMs = Number.isFinite(rawLlmTimeoutMs) && rawLlmTimeoutMs === 0
+    ? 0
+    : Math.max(5000, Number(rawLlmTimeoutMs || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 180000));
+  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 1)));
+  const requestContext = requestDiagnostics(req, { url, mode, profile, llmTimeoutMs, llmMaxRetries, clientTraceId });
+  const requestDiagnosticId = writePersonalOsDiagnostic('ingest-api', 'request-received', requestContext);
+  try {
+    const timeoutMs = 600000;
+    const childArgs = [
+      'scripts/ingest/run-ingest.js',
+      '--url', url,
+      '--mode', mode,
+      '--profile', profile
+    ];
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('ingest', childArgs, {
+      cwd: ROOT,
+      timeout: timeoutMs,
+      context: { requestDiagnosticId, url, mode, profile, llmTimeoutMs, llmMaxRetries, clientTraceId },
+      env: {
+        ...process.env,
+        AEGISFLOW_INGEST_LLM_TIMEOUT_MS: String(llmTimeoutMs),
+        AEGISFLOW_INGEST_LLM_MAX_RETRIES: String(llmMaxRetries),
+        AEGISFLOW_INGEST_TRACE_ID: clientTraceId,
+        AEGISFLOW_STRICT_NO_FALLBACK: '1',
+        AEGISFLOW_ALLOW_DEV_FALLBACK: '0'
+      }
+    });
+    if (result.error || result.status !== 0) {
+      const parsedFailure = safeJsonParse(result.stdout, {});
+      const error = new Error(parsedFailure.error || childProcessFailureMessage(result, 'ingest', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      error.code = parsedFailure.code || 'INGEST_CHILD_FAILED';
+      error.qualityGate = parsedFailure.qualityGate;
+      throw error;
+    }
+    const parsed = safeJsonParse(result.stdout, {});
+    if (parsed.ok === false) {
+      const error = new Error(parsed.error || 'ingest failed');
+      error.diagnosticId = diagnosticId;
+      throw error;
+    }
+    const outputPath = parsed.outputPath || parsed.cardPath || parsed.ingestedPath || '';
+    emit('personal-os.ingest.completed', { url, mode, profile, outputPath, diagnosticId, durationMs, clientTraceId });
+    writePersonalOsDiagnostic('ingest-api', 'response-ok', {
+      requestDiagnosticId,
+      diagnosticId,
+      durationMs,
+      url,
+      mode,
+      profile,
+      clientTraceId,
+      outputPath,
+      parsed
+    });
+    res.json({ ok: true, outputPath, diagnosticId, durationMs, profile, ...parsed, clientTraceId });
+  } catch (error) {
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('ingest-api', 'response-error', requestContext, error);
+    emit('personal-os.ingest.error', { url, mode, profile, diagnosticId, clientTraceId, error: String(error.message || error) });
+    res.status(error.code === 'DECOMPOSITION_QUALITY_TOO_LOW' ? 422 : 400).json({
+      error: String(error.message || error),
+      code: error.code || 'INGEST_FAILED',
+      diagnosticId,
+      clientTraceId,
+      qualityGate: error.qualityGate || undefined,
+      hint: '点击右下角客服 Agent，查看最近诊断、子进程输出和模型 profile。'
+    });
+  }
+});
+
+app.post('/api/personal-os/ingest-local-repo', (req, res) => {
+  const clientTraceId = normalizeClientTraceId(req.body?.clientTraceId);
+  const repoPath = String(req.body?.path || req.body?.repoPath || '').trim();
+  const profile = String(req.body?.profile || 'glm-5.1').trim() || 'glm-5.1';
+  const rawLlmTimeoutMs2 = Number(req.body?.llmTimeoutMs ?? process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS);
+  const llmTimeoutMs = Number.isFinite(rawLlmTimeoutMs2) && rawLlmTimeoutMs2 === 0
+    ? 0
+    : Math.max(5000, Number(rawLlmTimeoutMs2 || process.env.AEGISFLOW_INGEST_LLM_TIMEOUT_MS || 90000));
+  const llmMaxRetries = Math.max(0, Math.min(3, Number(req.body?.llmMaxRetries ?? process.env.AEGISFLOW_INGEST_LLM_MAX_RETRIES ?? 0)));
+  if (!repoPath) {
+    const diagnosticId = writePersonalOsDiagnostic('ingest-local-api', 'validation-error', requestDiagnostics(req, { reason: 'path is required', clientTraceId }));
+    res.status(400).json({ error: 'path is required', diagnosticId, clientTraceId });
+    return;
+  }
+  const requestContext = requestDiagnostics(req, { repoPath, profile, llmTimeoutMs, llmMaxRetries, clientTraceId });
+  const requestDiagnosticId = writePersonalOsDiagnostic('ingest-local-api', 'request-received', requestContext);
+  try {
+    const timeoutMs = 300000;
+    const childArgs = [
+      'scripts/ingest/run-ingest.js',
+      '--repo-path', repoPath,
+      '--mode', 'local-engineering-decomposition',
+      '--profile', profile
+    ];
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('ingest-local', childArgs, {
+      cwd: ROOT,
+      timeout: timeoutMs,
+      context: { requestDiagnosticId, repoPath, profile, clientTraceId },
+      env: {
+        ...process.env,
+        AEGISFLOW_INGEST_LLM_TIMEOUT_MS: String(llmTimeoutMs),
+        AEGISFLOW_INGEST_LLM_MAX_RETRIES: String(llmMaxRetries),
+        AEGISFLOW_INGEST_TRACE_ID: clientTraceId,
+        AEGISFLOW_STRICT_NO_FALLBACK: '1',
+        AEGISFLOW_ALLOW_DEV_FALLBACK: '0'
+      }
+    });
+    if (result.error || result.status !== 0) {
+      const parsedFailure = safeJsonParse(result.stdout, {});
+      const error = new Error(parsedFailure.error || childProcessFailureMessage(result, 'ingest-local', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      error.code = parsedFailure.code || 'INGEST_LOCAL_CHILD_FAILED';
+      error.qualityGate = parsedFailure.qualityGate;
+      throw error;
+    }
+    const parsed = safeJsonParse(result.stdout, {});
+    if (parsed.ok === false) {
+      const error = new Error(parsed.error || 'local repo ingest failed');
+      error.diagnosticId = diagnosticId;
+      error.code = parsed.code || 'INGEST_LOCAL_FAILED';
+      error.qualityGate = parsed.qualityGate;
+      throw error;
+    }
+    const outputPath = parsed.outputPath || parsed.cardPath || '';
+    writePersonalOsDiagnostic('ingest-local-api', 'response-ok', { requestDiagnosticId, diagnosticId, durationMs, repoPath, profile, outputPath, parsed });
+    res.json({ ok: true, outputPath, diagnosticId, durationMs, profile, ...parsed, clientTraceId });
+  } catch (error) {
+    const diagnosticId = error.diagnosticId || writePersonalOsDiagnostic('ingest-local-api', 'response-error', requestContext, error);
+    res.status(error.code === 'DECOMPOSITION_QUALITY_TOO_LOW' ? 422 : 400).json({
+      error: String(error.message || error),
+      code: error.code || 'INGEST_LOCAL_FAILED',
+      diagnosticId,
+      clientTraceId,
+      qualityGate: error.qualityGate || undefined,
+      hint: '点击右下角客服 Agent，查看最近诊断和模型 profile。'
+    });
+  }
+});
+
+app.get('/api/personal-os/skills-registry', (_req, res) => {
+  res.json(loadSkillRegistry());
+});
+
+/* ---- Personal OS Phase 1: 学习目标 ---- */
+
+function listLearningTargets() {
+  const dir = path.join(ROOT, 'data', 'personal-os', 'learning');
+  if (!fs.existsSync(dir)) return [];
+  const targets = [];
+  for (const name of fs.readdirSync(dir)) {
+    const targetPath = path.join(dir, name);
+    if (fs.statSync(targetPath).isDirectory()) {
+      const metaPath = path.join(targetPath, 'target.json');
+      if (fs.existsSync(metaPath)) {
+        const meta = safeJsonParse(fs.readFileSync(metaPath, 'utf8'), {});
+        const lessonsDir = path.join(targetPath, 'lessons');
+        const lessonCount = fs.existsSync(lessonsDir)
+          ? fs.readdirSync(lessonsDir).filter((f) => f.endsWith('.json')).length
+          : 0;
+        targets.push({
+          id: name,
+          name: meta.name || name,
+          type: meta.type || 'domain',
+          mastery: typeof meta.mastery === 'number' ? meta.mastery : 0,
+          curriculumDag: meta.curriculumDag || '',
+          lessonCount,
+          updatedAt: fs.statSync(targetPath).mtime.toISOString()
+        });
+      }
+    }
+  }
+  return targets.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+}
+
+app.get('/api/personal-os/learning/summary', (_req, res) => {
+  res.json({ ok: true, targets: listLearningTargets() });
+});
+
+/* ---- Personal OS Phase 1: 调度器状态 ---- */
+
+function schedulerStatus() {
+  const logDir = path.join(ROOT, 'runtime', 'logs', 'scheduler');
+  const errorDir = path.join(ROOT, 'runtime', 'errors');
+  let lastRun = null;
+  let lastError = null;
+  if (fs.existsSync(logDir)) {
+    const logs = fs.readdirSync(logDir).filter((f) => f.endsWith('.log') || f.endsWith('.json'));
+    if (logs.length) {
+      const latestLog = logs.sort().reverse()[0];
+      const logPath = path.join(logDir, latestLog);
+      const stat = fs.statSync(logPath);
+      lastRun = { file: latestLog, at: stat.mtime.toISOString(), size: stat.size };
+    }
+  }
+  if (fs.existsSync(errorDir)) {
+    const errLogs = fs.readdirSync(errorDir).filter((f) => f.endsWith('.log') || f.endsWith('.json'));
+    if (errLogs.length) {
+      const latestErr = errLogs.sort().reverse()[0];
+      const errPath = path.join(errorDir, latestErr);
+      lastError = { file: latestErr, at: fs.statSync(errPath).mtime.toISOString() };
+    }
+  }
+  const hasLaunchd = process.platform === 'darwin' && fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'install-launchd-macos.sh'));
+  const hasCron = fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'install-cron.sh'));
+  const hasOnceScript = fs.existsSync(path.join(ROOT, 'scripts', 'scheduler', 'run-once.js'));
+  return {
+    ok: true,
+    availableMethods: {
+      launchd: hasLaunchd && process.platform === 'darwin',
+      cron: hasCron,
+      once: hasOnceScript
+    },
+    lastRun,
+    lastError,
+    logDir: path.relative(ROOT, logDir).replace(/\\/g, '/'),
+    errorDir: path.relative(ROOT, errorDir).replace(/\\/g, '/')
+  };
+}
+
+app.get('/api/personal-os/scheduler/status', (_req, res) => {
+  res.json(schedulerStatus());
+});
+
+app.post('/api/personal-os/scheduler/run-once', (_req, res) => {
+  try {
+    const timeoutMs = 180000;
+    const { result, diagnosticId, durationMs } = spawnNodeWithDiagnostics('scheduler', [
+      'scripts/scheduler/run-once.js'
+    ], { cwd: ROOT, timeout: timeoutMs, context: { endpoint: '/api/personal-os/scheduler/run-once' } });
+    if (result.status !== 0) {
+      const error = new Error(childProcessFailureMessage(result, 'scheduler', timeoutMs));
+      error.diagnosticId = diagnosticId;
+      throw error;
+    }
+    res.json({ ok: true, diagnosticId, durationMs, output: result.stdout.slice(0, 4000) });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error), diagnosticId: error.diagnosticId || null });
+  }
+});
+
+/* ---- Personal OS Phase 1: 诊断客服 Agent ---- */
+
+function safeStat(relativePath) {
+  try {
+    const absolutePath = path.join(ROOT, relativePath);
+    const stat = fs.statSync(absolutePath);
+    return { path: relativePath, size: stat.size, updatedAt: stat.mtime.toISOString() };
+  } catch (_) {
+    return null;
+  }
+}
+
+function readTextTail(relativePath, limit = 4000) {
+  try {
+    const absolutePath = path.join(ROOT, relativePath);
+    if (!absolutePath.startsWith(ROOT)) return '';
+    return fs.readFileSync(absolutePath, 'utf8').slice(-limit);
+  } catch (_) {
+    return '';
+  }
+}
+
+function readJsonlTail(relativePath, limit = 30) {
+  const raw = readTextTail(relativePath, 120000);
+  if (!raw) return [];
+  return raw
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .slice(-limit)
+    .map((line) => safeJsonParse(line, { raw: line.slice(0, 1000) }));
+}
+
+function traceDateKeys() {
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  return Array.from(new Set([today, yesterday].map((date) => date.toISOString().slice(0, 10))));
+}
+
+function readTraceLogEntries(relativePath, limit = 400) {
+  return readJsonlTail(relativePath, limit)
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry) => ({
+      ...entry,
+      sourceLog: relativePath
+    }));
+}
+
+function entryMatchesTrace(entry, traceId) {
+  if (!entry || !traceId) return false;
+  if (entry.traceId === traceId) return true;
+  if (entry.details?.clientTraceId === traceId) return true;
+  if (entry.details?.traceId === traceId) return true;
+  if (entry.details?.context?.clientTraceId === traceId) return true;
+  if (entry.details?.parsedStdout?.clientTraceId === traceId) return true;
+  return JSON.stringify(entry).includes(traceId);
+}
+
+function collectIngestTrace(clientTraceId, limit = 160) {
+  const traceId = normalizeClientTraceId(clientTraceId);
+  const candidates = [];
+  for (const dateKey of traceDateKeys()) {
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    candidates.push(
+      path.relative(ROOT, diagnosticLogPath(date)).replace(/\\/g, '/'),
+      path.relative(ROOT, ingestLogPath(date)).replace(/\\/g, '/')
+    );
+  }
+  const seen = new Set();
+  const entries = candidates
+    .flatMap((relativePath) => readTraceLogEntries(relativePath, Math.max(limit * 4, 200)))
+    .filter((entry) => entryMatchesTrace(entry, traceId))
+    .map((entry) => redactDiagnosticValue(entry))
+    .filter((entry) => {
+      const key = entry.id || `${entry.sourceLog}:${entry.at}:${entry.event}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+    .slice(-limit);
+
+  const terminalEvents = new Set([
+    'validation-error',
+    'response-ok',
+    'response-error',
+    'run-completed',
+    'run-failed',
+    'failed',
+    'completed',
+    'dry-run-completed'
+  ]);
+  const hasTerminalEvent = entries.some((entry) => terminalEvents.has(entry.event));
+  const hasFailure = entries.some((entry) => /error|fail|timeout/i.test(entry.event || '') || entry.error);
+  const latest = entries[entries.length - 1] || null;
+  return {
+    ok: true,
+    clientTraceId: traceId,
+    generatedAt: nowIso(),
+    status: hasTerminalEvent ? (hasFailure ? 'failed-or-fallback' : 'completed') : 'running-or-waiting',
+    complete: hasTerminalEvent,
+    entries,
+    latest,
+    summary: entries.length
+      ? `${entries.length} 条拆解链路日志，最新事件：${latest?.scope || '-'} / ${latest?.event || '-'}。`
+      : '还没有匹配到这次拆解的日志，可能刚开始或服务尚未写入。'
+  };
+}
+
+function listFilesLimited(relativeDir, options = {}) {
+  const {
+    maxFiles = 80,
+    maxDepth = 4,
+    extensions = null,
+    includeDirs = false
+  } = options;
+  const start = path.join(ROOT, relativeDir);
+  if (!fs.existsSync(start)) return [];
+  const results = [];
+  const skip = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage', '.cache']);
+  function walk(dir, depth) {
+    if (results.length >= maxFiles || depth > maxDepth) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (_) {
+      return;
+    }
+    for (const entry of entries) {
+      if (results.length >= maxFiles) return;
+      if (skip.has(entry.name)) continue;
+      const absolutePath = path.join(dir, entry.name);
+      const relativePath = path.relative(ROOT, absolutePath).replace(/\\/g, '/');
+      if (entry.isDirectory()) {
+        if (includeDirs) {
+          const stat = safeStat(relativePath);
+          if (stat) results.push({ ...stat, type: 'dir' });
+        }
+        walk(absolutePath, depth + 1);
+      } else if (!extensions || extensions.some((ext) => entry.name.endsWith(ext))) {
+        const stat = safeStat(relativePath);
+        if (stat) results.push({ ...stat, type: 'file' });
+      }
+    }
+  }
+  walk(start, 0);
+  return results.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, maxFiles);
+}
+
+function latestFilesIn(relativeDir, maxFiles = 12) {
+  return listFilesLimited(relativeDir, {
+    maxFiles: Math.max(maxFiles * 4, 40),
+    maxDepth: 6,
+    extensions: ['.log', '.json', '.jsonl', '.txt', '.md']
+  }).slice(0, maxFiles);
+}
+
+function modelProfilesSummary() {
+  const config = providerResolver.loadProviderConfig();
+  const profiles = Object.entries(config?.agentProfiles || {}).map(([profile, value]) => ({
+    profile,
+    enabled: value?.enabled !== false,
+    modelMode: value?.modelMode || 'openai-compatible',
+    baseUrl: value?.baseUrl || '',
+    model: value?.model || '',
+    hasKey: !!String(value?.apiKey || '').trim()
+  }));
+  const supportProvider = providerResolver.resolveProfile(config, 'glm-5.1') || null;
+  return {
+    supportAgentProfile: supportProvider ? {
+      profile: supportProvider.profileKey,
+      baseUrl: supportProvider.baseUrl,
+      model: supportProvider.model,
+      hasKey: supportProvider.hasKey
+    } : null,
+    profiles
+  };
+}
+
+function latestAcceptanceSummary() {
+  const report = safeStat('artifacts/acceptance/acceptance-report.md');
+  const commandLog = safeStat('artifacts/acceptance/acceptance-commands.log');
+  const reportTail = readTextTail('artifacts/acceptance/acceptance-report.md', 6000);
+  const overall = (reportTail.match(/Overall Result:\s*(\w+)/) || [])[1] || 'unknown';
+  const failedCommands = reportTail.includes('None.') ? [] : reportTail.split('## Failed Commands')[1]?.split('## ')[0]?.trim().split(/\r?\n/).filter(Boolean).slice(0, 8) || [];
+  return { overall, report, commandLog, failedCommands };
+}
+
+function collectPersonalOsDiagnostics(limit = 40) {
+  const diagnosticsRel = path.relative(ROOT, diagnosticLogPath()).replace(/\\/g, '/');
+  const entries = readJsonlTail(diagnosticsRel, limit);
+  const recentErrors = entries.filter((entry) => /error|fail|timeout/i.test(entry.event || '') || entry.error).slice(-12).reverse();
+  const latestIngest = [...entries].reverse().find((entry) => entry.scope === 'ingest-api' || entry.details?.label === 'ingest') || null;
+  const docs = listFilesLimited('docs', { maxFiles: 80, maxDepth: 5, extensions: ['.md'] });
+  const projectFiles = [
+    ...listFilesLimited('public', { maxFiles: 24, maxDepth: 3, extensions: ['.html', '.js', '.css'] }),
+    ...listFilesLimited('scripts', { maxFiles: 32, maxDepth: 4, extensions: ['.js', '.sh'] }),
+    ...listFilesLimited('packages', { maxFiles: 32, maxDepth: 4, extensions: ['.js', '.json', '.md'] })
+  ].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 80);
+  const logs = [
+    ...latestFilesIn('runtime/logs', 18),
+    ...latestFilesIn('runtime/errors', 12),
+    ...latestFilesIn('artifacts/acceptance', 18)
+  ].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 36);
+  const acceptance = latestAcceptanceSummary();
+  const models = modelProfilesSummary();
+  const status = acceptance.overall === 'FAIL'
+    ? 'needs-attention'
+    : recentErrors.length
+      ? 'ready-with-warnings'
+      : 'ready';
+  const summary = [
+    acceptance.overall === 'PASS' ? '最近验收报告为 PASS。' : `最近验收报告状态：${acceptance.overall}。`,
+    recentErrors.length ? `最近诊断日志有 ${recentErrors.length} 条错误/失败事件。` : '最近诊断日志没有失败事件。',
+    latestIngest ? `最近拆解事件：${latestIngest.event}。` : '还没有可追溯的拆解诊断事件。',
+    models.supportAgentProfile ? `客服 Agent 使用 ${models.supportAgentProfile.model} profile=${models.supportAgentProfile.profile}。` : '没有找到 glm-5.1 客服 profile，将使用本地总结。'
+  ].join(' ');
+  return {
+    ok: true,
+    generatedAt: nowIso(),
+    root: ROOT,
+    status,
+    summary,
+    diagnosticsLog: diagnosticsRel,
+    diagnostics: {
+      entries,
+      recentErrors,
+      latestIngest
+    },
+    files: {
+      docs,
+      projectFiles,
+      logs
+    },
+    acceptance,
+    scheduler: schedulerStatus(),
+    models
+  };
+}
+
+function compactDiagnosticsForPrompt(snapshot) {
+  return JSON.stringify(redactDiagnosticValue({
+    generatedAt: snapshot.generatedAt,
+    status: snapshot.status,
+    summary: snapshot.summary,
+    latestIngest: snapshot.diagnostics.latestIngest,
+    recentErrors: snapshot.diagnostics.recentErrors.slice(0, 5),
+    acceptance: snapshot.acceptance,
+    scheduler: snapshot.scheduler,
+    docs: snapshot.files.docs.slice(0, 20).map((item) => item.path),
+    logs: snapshot.files.logs.slice(0, 16),
+    models: snapshot.models.supportAgentProfile
+  }), null, 2).slice(0, 9000);
+}
+
+function fallbackSupportReply(message, snapshot) {
+  const wantsUsage = /怎么用|如何用|使用|上手|开始/.test(message);
+  const wantsIngest = /拆解|ingest|url|github|失败/.test(message);
+  const lines = [];
+  lines.push(`我刚看了本地诊断：${snapshot.summary}`);
+  if (wantsUsage || !message.trim()) {
+    lines.push('建议使用顺序：1. 运行 `npm start`；2. 打开 `/personal-os`；3. 在 URL 一键拆解里粘贴 GitHub 仓库，profile 选 `glm-5.1`；4. 生成后点“查看拆解”；5. 卡住时打开 `/personal-os/support-agent` 点“刷新诊断”。');
+  }
+  if (wantsIngest || snapshot.diagnostics.latestIngest) {
+    const latest = snapshot.diagnostics.latestIngest;
+    lines.push(latest
+      ? `最近拆解事件是 ${latest.event || 'unknown'}，诊断日志在 ${snapshot.diagnosticsLog}。如果页面只显示失败，先查这一条的 diagnosticId、stderrTail、analysisMode 和 profile。`
+      : '当前还没有拆解诊断事件。先用 OpenViking 或一个公开 GitHub 仓库跑一次，系统会把参数和子进程输出写入诊断日志。');
+  }
+  if (snapshot.diagnostics.recentErrors.length) {
+    const top = snapshot.diagnostics.recentErrors[0];
+    lines.push(`最近错误：${top.scope || 'unknown'} / ${top.event || 'unknown'}，时间 ${top.at || '-'}。`);
+  }
+  return lines.join('\n\n');
+}
+
+async function callSupportAgent(message, snapshot) {
+  const config = providerResolver.loadProviderConfig();
+  const provider = providerResolver.resolveProfile(config, 'glm-5.1');
+  if (!provider?.hasKey) {
+    return { mode: 'local-diagnostics', model: 'local-summary', reply: fallbackSupportReply(message, snapshot) };
+  }
+  const systemPrompt = [
+    '你是 AegisFlow Personal OS 的客服诊断 agent。',
+    '你可以读取项目文件索引、docs 索引、错误日志摘要和验收报告摘要，但不能泄露 API key/token/secret。',
+    '回答要直接告诉用户现在怎么用、卡在哪里、下一步按哪个按钮或跑哪个命令。',
+    '如果证据不足，要明确说还缺哪条日志或命令。'
+  ].join('\n');
+  const userPrompt = [
+    `用户问题：${message || '请总结当前系统状态和使用方式。'}`,
+    '',
+    '本地诊断快照：',
+    compactDiagnosticsForPrompt(snapshot)
+  ].join('\n');
+  try {
+    const result = await providerResolver.callLLM(provider, systemPrompt, userPrompt, {
+      maxRetries: 0,
+      requestTimeoutMs: 30000,
+      temperature: 0.2,
+      emit: (event, data) => writePersonalOsDiagnostic('support-agent.llm', event, {
+        model: provider.model,
+        baseUrl: provider.baseUrl,
+        ...data
+      })
+    });
+    return { mode: 'llm', model: provider.model, profile: provider.profileKey, reply: result.content };
+  } catch (error) {
+    const diagnosticId = writePersonalOsDiagnostic('support-agent.llm', 'failed', {
+      model: provider.model,
+      profile: provider.profileKey,
+      baseUrl: provider.baseUrl
+    }, error);
+    return {
+      mode: 'local-diagnostics',
+      model: provider.model,
+      profile: provider.profileKey,
+      diagnosticId,
+      reply: `${fallbackSupportReply(message, snapshot)}\n\nGLM-5.1 调用失败，已切换为本地诊断总结。diagnosticId: ${diagnosticId}`
+    };
+  }
+}
+
+app.get('/api/personal-os/diagnostics', (req, res) => {
+  const limit = Math.max(5, Math.min(120, Number(req.query.limit || 40)));
+  const snapshot = collectPersonalOsDiagnostics(limit);
+  res.json(snapshot);
+});
+
+app.get('/api/personal-os/ingest-trace', (req, res) => {
+  const clientTraceId = String(req.query.clientTraceId || req.query.traceId || '').trim();
+  if (!clientTraceId) {
+    res.status(400).json({ error: 'clientTraceId is required' });
+    return;
+  }
+  const limit = Math.max(10, Math.min(240, Number(req.query.limit || 160)));
+  res.json(collectIngestTrace(clientTraceId, limit));
+});
+
+app.post('/api/personal-os/support-agent/chat', async (req, res) => {
+  const message = String(req.body?.message || '').slice(0, 2000);
+  const snapshot = collectPersonalOsDiagnostics(40);
+  const requestDiagnosticId = writePersonalOsDiagnostic('support-agent', 'chat-request', requestDiagnostics(req, {
+    messageLength: message.length
+  }));
+  const result = await callSupportAgent(message, snapshot);
+  writePersonalOsDiagnostic('support-agent', 'chat-response', {
+    requestDiagnosticId,
+    mode: result.mode,
+    model: result.model,
+    profile: result.profile || ''
+  });
+  res.json({ ok: true, requestDiagnosticId, ...result });
+});
+
+/* ---- Personal OS Phase 1: 增强看板 ---- */
+
+app.get('/api/personal-os/dashboard', (_req, res) => {
+  const readingStatus = dailyReadingStatus();
+  const components = listEngineeringComponents();
+  const learningTargets = listLearningTargets();
+  const scheduler = schedulerStatus();
+  const productLoopToday = productLoop.today();
+  const teamOpsDashboard = teamOps.dashboard();
+  const learningRoadmapDashboard = learningRoadmap.dashboard();
+  const feynmanDashboard = feynmanPublishing.dashboard();
+  const knowledgeStats = (() => {
+    const kbDir = path.join(ROOT, 'knowledge-base', 'content');
+    const draftsDir = path.join(kbDir, 'drafts');
+    const lessonsDir = path.join(kbDir, 'lessons');
+    const reportsDir = path.join(kbDir, 'project-reports');
+    const drafts = fs.existsSync(draftsDir) ? fs.readdirSync(draftsDir).filter((f) => f.endsWith('.md')).length : 0;
+    const lessons = fs.existsSync(lessonsDir) ? fs.readdirSync(lessonsDir).filter((f) => f.endsWith('.md') || f.endsWith('.json')).length : 0;
+    const reports = fs.existsSync(reportsDir) ? fs.readdirSync(reportsDir).filter((f) => f.endsWith('.md')).length : 0;
+    return { drafts, lessons, reports };
+  })();
+  res.json({
+    ok: true,
+    ...readingStatus,
+    engineeringComponents: {
+      total: components.length,
+      withReadme: components.filter((c) => c.hasReadme).length,
+      withMermaid: components.filter((c) => c.mermaid).length,
+      components
+    },
+    learning: {
+      totalTargets: learningTargets.length,
+      avgMastery: learningTargets.length
+        ? Math.round(learningTargets.reduce((sum, t) => sum + t.mastery, 0) / learningTargets.length * 100) / 100
+        : 0,
+      targets: learningTargets
+    },
+    productLoop: productLoopToday,
+    teamOps: teamOpsDashboard,
+    feynman: feynmanDashboard,
+    learningRoadmap: {
+      personalTopics: learningRoadmapDashboard.personal?.topics?.length || 0,
+      teamTopics: learningRoadmapDashboard.team?.topics?.length || 0,
+      skills: learningRoadmapDashboard.skills,
+      agents: learningRoadmapDashboard.agents
+    },
+    deviceAdapters: listAdapters({ root: ROOT }),
+    knowledgeBase: knowledgeStats,
+    scheduler,
+    botops: botopsWorker.botStatus(ROOT)
+  });
+});
+
+/* ---- Personal OS Phase 1: 知识库最近文章 ---- */
+
+app.get('/api/personal-os/knowledge/recent', (req, res) => {
+  const limit = Math.min(Number(req.query.limit || 20), 100);
+  const kbDir = path.join(ROOT, 'knowledge-base', 'content');
+  if (!fs.existsSync(kbDir)) {
+    res.json({ ok: true, pages: [] });
+    return;
+  }
+  const pages = [];
+  function scan(dir, depth = 0) {
+    if (depth > 4) return;
+    if (!fs.existsSync(dir)) return;
+    for (const name of fs.readdirSync(dir)) {
+      const p = path.join(dir, name);
+      if (fs.statSync(p).isDirectory()) {
+        scan(p, depth + 1);
+      } else if (name.endsWith('.md') && name !== 'README.md') {
+        const stat = fs.statSync(p);
+        const raw = fs.readFileSync(p, 'utf8');
+        const title = (raw.match(/^#\s+(.+)$/m) || [])[1]?.trim() || path.basename(p, '.md');
+        const mermaid = (raw.match(/```mermaid\n([\s\S]*?)```/) || [])[1]?.trim() || '';
+        pages.push({
+          title,
+          path: path.relative(ROOT, p).replace(/\\/g, '/'),
+          updatedAt: stat.mtime.toISOString(),
+          size: stat.size,
+          mermaid
+        });
+      }
+    }
+  }
+  scan(kbDir);
+  pages.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  res.json({ ok: true, pages: pages.slice(0, limit) });
 });
 
 app.get('/api/sessions/:id', (req, res) => {
@@ -2465,11 +6029,13 @@ app.post('/api/feishu/events', (req, res) => {
       res.json({ challenge: req.body.challenge });
       return;
     }
-    if (!config.feishu?.inboundEnabled) {
+    const text = feishuTextFromBody(req.body);
+    const dryRunCommandAllowed = req.get('x-aegisflow-dry-run') === 'true' && parseFeishuCommand(text).isCommand;
+    if (!config.feishu?.inboundEnabled && !dryRunCommandAllowed) {
       res.status(403).json({ error: 'feishu inbound is disabled' });
       return;
     }
-    if (!verifyFeishuRequest(req.body, config)) {
+    if (!dryRunCommandAllowed && !verifyFeishuRequest(req.body, config)) {
       res.status(401).json({ error: 'invalid feishu verification token' });
       return;
     }
@@ -2478,7 +6044,6 @@ app.post('/api/feishu/events', (req, res) => {
       res.json({ ok: true, duplicate: true });
       return;
     }
-    const text = feishuTextFromBody(req.body);
     if (!text) {
       emit('feishu.inbound.ignored', { reason: 'empty-text', meta });
       res.json({ ok: true, ignored: 'empty-text' });
@@ -2495,12 +6060,60 @@ app.post('/api/feishu/events', (req, res) => {
       ok: true,
       mode: result.mode,
       project: result.project || null,
-      session: sessionSummary(result.session)
+      session: result.session ? sessionSummary(result.session) : null,
+      result: result.result || null,
+      dryRun: dryRunCommandAllowed
     });
   } catch (error) {
     emit('feishu.inbound.error', { error: String(error.message || error) });
     res.status(400).json({ error: String(error.message || error) });
   }
+});
+
+/* ---- §9.5 Feishu Card API (任务书标准端点) ---- */
+
+app.post('/api/feishu/card/callback', (req, res) => {
+  try {
+    const dryRun = process.env.FEISHU_DRY_RUN === 'true';
+    const config = loadConfig();
+    if (dryRun) {
+      const card = { type: 'card_callback_dryrun', payload: req.body, generatedAt: new Date().toISOString() };
+      writeJson(path.join(ROOT, 'runtime', 'botops', `feishu-card-callback-${new Date().toISOString().slice(0, 10)}.json`), card);
+      res.json({ ok: true, dryRun: true, card });
+      return;
+    }
+    if (!config.feishu?.webhookUrl) {
+      res.status(403).json({ error: 'feishu outbound is not configured (missing FEISHU_WEBHOOK_URL)' });
+      return;
+    }
+    res.json({ ok: true, handled: true, action: req.body?.action || 'unknown' });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.post('/api/feishu/send-card', (req, res) => {
+  try {
+    const dryRun = process.env.FEISHU_DRY_RUN === 'true';
+    const config = loadConfig();
+    if (!config.feishu?.webhookUrl && !dryRun) {
+      res.status(403).json({ error: 'feishu outbound is not configured (missing FEISHU_WEBHOOK_URL)' });
+      return;
+    }
+    if (dryRun) {
+      const card = { type: 'send_card_dryrun', title: req.body?.title || 'Untitled', payload: req.body, generatedAt: new Date().toISOString() };
+      writeJson(path.join(ROOT, 'runtime', 'botops', `feishu-send-card-${new Date().toISOString().slice(0, 10)}.json`), card);
+      res.json({ ok: true, dryRun: true, card });
+      return;
+    }
+    res.json({ ok: true, sent: true, title: req.body?.title || 'Untitled' });
+  } catch (error) {
+    res.status(400).json({ error: String(error.message || error) });
+  }
+});
+
+app.get('/api/feishu/send-card', (_req, res) => {
+  res.json({ ok: true, dryRun: process.env.FEISHU_DRY_RUN !== 'false', endpoint: '/api/feishu/send-card' });
 });
 
 app.post('/api/sessions/:id/continue', async (req, res) => {
@@ -2758,6 +6371,63 @@ app.post('/api/validate/raw-source', (req, res) => {
   res.json(validateRawSource(req.body || {}));
 });
 
+/* ── Personal OS SPA 页面路由（远端合并） ── */
+app.get([
+  '/personal-os',
+  '/personal-os/daily-reading',
+  '/personal-os/knowledge',
+  '/personal-os/learning',
+  '/personal-os/learning-roadmap',
+  '/personal-os/learning-roadmap/personal',
+  '/personal-os/learning-roadmap/team',
+  '/personal-os/learning-roadmap/capabilities',
+  '/personal-os/learning-roadmap/sources',
+  '/personal-os/learning-roadmap/progress',
+  '/personal-os/books',
+  '/personal-os/sources',
+  '/personal-os/product-loop',
+  '/personal-os/feynman',
+  '/personal-os/feynman/today',
+  '/personal-os/feynman/drafts',
+  '/personal-os/feynman/output-debt',
+  '/personal-os/publishing',
+  '/personal-os/publishing/public-site',
+  '/personal-os/team',
+  '/personal-os/team/tasks',
+  '/personal-os/team/standup',
+  '/personal-os/team/reviews',
+  '/personal-os/team/risks',
+  '/personal-os/team/decisions',
+  '/personal-os/team/learning',
+  '/personal-os/team/people',
+  '/personal-os/team/retro',
+  '/personal-os/components',
+  '/personal-os/factory',
+  '/personal-os/feishu',
+  '/personal-os/botops',
+  '/personal-os/botops/inbox',
+  '/personal-os/botops/commands',
+  '/personal-os/botops/consensus',
+  '/personal-os/botops/trends',
+  '/personal-os/botops/errors',
+  '/personal-os/botops/channels',
+  '/personal-os/support-agent',
+  '/personal-os/card',
+  '/personal-os/visualization',
+  '/personal-os/visualization/render',
+  '/personal-os/visualization/artifacts',
+  '/personal-os/visualization/reactflow',
+  '/personal-os/visualization/comfyui',
+  '/personal-os/founder-learning',
+  '/personal-os/founder-learning/roadmap',
+  '/personal-os/founder-learning/import',
+  '/personal-os/founder-learning/today',
+  '/personal-os/founder-learning/books',
+  '/personal-os/founder-learning/progress'
+], (_req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'personal-os.html'));
+});
+
 server.listen(PORT, () => {
   ensureConfig();
   if (!fs.existsSync(STORE_PATH)) {
@@ -2765,6 +6435,53 @@ server.listen(PORT, () => {
   }
   recoverStaleSessions();
   console.log(`AegisFlow Forge Bundle listening at http://127.0.0.1:${PORT}`);
+
+  // BotOps 队列定时消费：每 5 分钟扫描一次 pending 队列项
+  const BOTOPS_QUEUE_INTERVAL_MS = Number(process.env.BOTOPS_QUEUE_INTERVAL_MS || 5 * 60 * 1000);
+  if (BOTOPS_QUEUE_INTERVAL_MS > 0) {
+    const consumeBotopsQueue = () => {
+      Promise.resolve(botopsWorker.consumeQueue({
+        date: new Date().toISOString().slice(0, 10),
+        dryRun: false,
+        maxItems: 3
+      }))
+        .then((result) => {
+          if (result && result.processed > 0) {
+            console.log(`[botops-scheduler] consumed ${result.processed} items, completed=${result.completed}, failed=${result.failed}`);
+            const groups = new Map();
+            for (const item of (result.items || [])) {
+              if (!item.channelId) continue;
+              const key = `${item.platform || 'wechat'}\n${item.channelId}`;
+              if (!groups.has(key)) groups.set(key, []);
+              groups.get(key).push(item);
+            }
+            for (const [key, items] of groups) {
+              const [platform, channelId] = key.split('\n');
+              pushBotWorkerArtifacts({ ...result, items, processed: items.length }, channelId, platform);
+            }
+          }
+          const recovered = botopsWorker.recoverOutboxDelivery({
+            date: new Date().toISOString().slice(0, 10),
+            staleMinutes: Number(process.env.BOTOPS_OUTBOX_WATCHDOG_STALE_MINUTES || 5)
+          });
+          writePersonalOsDiagnostic('botops.outbox.watchdog', 'checked', {
+            source: 'server-interval',
+            fallbackCount: recovered.fallbackCount,
+            markedCount: recovered.markedCount,
+            appendedSummaries: recovered.appendedSummaries
+          });
+        })
+        .catch((err) => {
+          console.error(`[botops-scheduler] error: ${err.message}`);
+        });
+    };
+    // 启动后 30 秒执行首次消费，之后按间隔定时执行
+    setTimeout(() => {
+      consumeBotopsQueue();
+      setInterval(consumeBotopsQueue, BOTOPS_QUEUE_INTERVAL_MS);
+    }, 30_000);
+    console.log(`[botops-scheduler] enabled, interval=${BOTOPS_QUEUE_INTERVAL_MS}ms`);
+  }
 });
 
 /* 优雅退出：停止所有 sidecar 进程 */

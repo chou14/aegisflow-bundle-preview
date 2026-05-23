@@ -1,0 +1,25 @@
+no_fallback_policy:
+  enabled: true
+  forbidden:
+    - model_failure_generates_template_card
+    - readme_truncation_as_analysis
+    - fixed_mermaid_as_decomposition
+    - invalid_json_enters_knowledge_base
+    - evidence_gap_marked_success
+    - ui_silent_failure
+    - partial_consensus_when_required_model_failed
+  repo_decomposition_minimums:
+    engineering_components: 8
+    engineering_thoughts: 6
+    mermaid_required:
+      - component_dag
+      - runtime_sequence
+      - data_flow
+    evidence_path_required: true
+    personal_os_mapping_required: true
+    uncertainty_required: true
+    model_profile_required: true
+  failure_contract:
+    api_status: failed
+    dashboard_visible: true
+    knowledge_write: rejected

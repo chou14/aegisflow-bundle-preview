@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RawEvent",
+  "description": "设备或手动日志上报的原始事件",
+  "type": "object",
+  "required": ["event_id", "source", "timestamp", "data"],
+  "properties": {
+    "event_id": { "type": "string", "description": "事件唯一标识" },
+    "source": { "type": "string", "description": "数据来源，如 health-connect / oura / manual-log" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "data": { "type": "object", "description": "原始数据负载" },
+    "consent_id": { "type": "string", "description": "关联同意记录 ID" },
+    "device_id": { "type": "string" },
+    "metadata": { "type": "object" }
+  }
+}

@@ -1,0 +1,37 @@
+integration:
+  default_status: inbox
+  auto_update_indexes: true
+  auto_update_concept_pages: suggestion_only
+  auto_update_moc: suggestion_only
+  require_integration_report: true
+
+routing:
+  github_repo:
+    always_write:
+      - knowledge/daily-reading/repo-cards
+    classify_to:
+      - knowledge/engineering-components
+      - knowledge/concepts
+      - knowledge/maps
+      - knowledge/projects
+
+  article:
+    always_write:
+      - knowledge/daily-reading/articles
+    classify_to:
+      - knowledge/concepts
+      - knowledge/maps
+      - knowledge/feynman/drafts
+
+safety:
+  do_not_overwrite_human_notes: true
+  append_only_indexes: true
+  write_suggestions_for_concept_pages: true
+  require_quality_gate: true
+
+delta_requirements:
+  must_contain_existing_knowledge: true
+  must_contain_new_knowledge: true
+  must_contain_gaps: true
+  must_contain_archive_suggestions: true
+  forbid_pure_regurgitation: true

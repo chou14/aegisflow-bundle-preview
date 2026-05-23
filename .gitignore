@@ -1,5 +1,13 @@
 .DS_Store
 
+# IDE / tool directories
+.codebuddy/
+.agents/
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+
 # Never commit installed dependency directories or runtime output.
 node_modules/
 logs/
@@ -12,9 +20,14 @@ exports/
 sandboxes/workspaces/*
 !sandboxes/workspaces/.gitkeep
 services/quartz/dist/
+runtime/codex/
+runtime/feishu-dryrun/*.json
+public-site/dist/
+public-site/sync-manifest.json
+public-site/content/feynman/acceptance-*.md
 
 # Local secrets and endpoint configuration.
-config/providers.local.json
+scripts/daily-reading/sources.local.json
 .env
 .env.*
 

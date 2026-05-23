@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AegisFlow Personal OS</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/css/themes.css" />
+  <link rel="stylesheet" href="/css/markdown-preview.css" />
+</head>
+<body class="personal-os-page">
+  <header class="pos-header">
+    <div>
+      <div class="crumb">Personal OS Phase 1</div>
+      <h1>AegisFlow Personal OS</h1>
+      <p>定时采集 | URL 拆解 | Mermaid DAG | 飞书推送 | 学习进度 | 工程组件</p>
+    </div>
+    <div class="pos-actions">
+      <a class="ghost-btn" href="/">Forge 工作台</a>
+      <button id="support-agent-open-header" class="ghost-btn compact-btn" type="button">诊断客服</button>
+      <button id="run-scheduler-once" class="ghost-btn compact-btn" type="button">执行一次闭环</button>
+      <button id="run-daily-reading" class="teal-btn" type="button">运行每日阅读</button>
+    </div>
+  </header>
+
+  <nav class="pos-tabs" aria-label="Personal OS navigation">
+    <a href="/personal-os" data-route="/personal-os" class="active">总览</a>
+    <a href="/personal-os/daily-reading" data-route="/personal-os/daily-reading">每日阅读</a>
+    <a href="/personal-os/books" data-route="/personal-os/books">书籍拆解</a>
+    <a href="/personal-os/sources" data-route="/personal-os/sources">信息源</a>
+    <a href="/personal-os/knowledge" data-route="/personal-os/knowledge">知识库</a>
+    <a href="/personal-os/learning" data-route="/personal-os/learning">学习进度</a>
+    <a href="/personal-os/product-loop" data-route="/personal-os/product-loop">产品闭环</a>
+    <a href="/personal-os/feynman" data-route="/personal-os/feynman">费曼输出</a>
+    <a href="/personal-os/publishing" data-route="/personal-os/publishing">公开发布</a>
+    <a href="/personal-os/learning-roadmap" data-route="/personal-os/learning-roadmap">学习路线</a>
+    <a href="/personal-os/team" data-route="/personal-os/team">TeamOps</a>
+    <a href="/personal-os/components" data-route="/personal-os/components">工程组件</a>
+    <a href="/personal-os/feishu" data-route="/personal-os/feishu">飞书状态</a>
+    <a href="/personal-os/botops" data-route="/personal-os/botops">BotOps</a>
+    <a href="/personal-os/support-agent" data-route="/personal-os/support-agent">客服 Agent</a>
+    <a href="/personal-os/visualization" data-route="/personal-os/visualization">可视化</a>
+    <a href="/personal-os/founder-learning" data-route="/personal-os/founder-learning">创始人学习</a>
+  </nav>
+
+  <main class="pos-layout">
+    <!-- 状态栏 -->
+    <section class="pos-band" id="status-band">
+      <div class="overview-head">
+        <div>
+          <div class="minor-title">Phase 1 闭环</div>
+          <div class="overview-title">采集 → DAG 卡片 → 知识库 → 飞书摘要</div>
+        </div>
+        <div id="pos-run-status" class="overview-caption">加载中…</div>
+      </div>
+      <div id="pos-cards" class="overview-cards"></div>
+    </section>
+
+    <!-- URL 拆解入口 -->
+    <section class="pos-band" id="ingest-band">
+      <div class="dock-title-row">
+        <div class="dock-title">URL 一键拆解</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+        <input id="ingest-url-input" type="text" placeholder="粘贴链接（GitHub / 文章 / 文档）" style="flex:1;min-width:260px;" />
+        <select id="ingest-mode-select">
+          <option value="engineering-decomposition">工程拆解</option>
+          <option value="wiki">Wiki 页面</option>
+        </select>
+        <select id="ingest-profile-select">
+          <option value="glm-5.1" selected>glm-5.1</option>
+          <option value="repo-analyzer">repo-analyzer</option>
+          <option value="engineering-decomposer">engineering-decomposer</option>
+        </select>
+        <button id="ingest-url-btn" class="teal-btn compact-btn" type="button">拆解</button>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+        <input id="ingest-local-path-input" type="text" placeholder="本地仓库路径，例如 /Users/easonchan/Desktop/aegisflow-personal-os-engineering" style="flex:1;min-width:320px;" />
+        <button id="ingest-local-btn" class="ghost-btn compact-btn" type="button">本地仓库深读</button>
+      </div>
+      <div id="ingest-result" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+    </section>
+
+    <!-- 诊断客服 Agent -->
+    <section class="support-agent-panel support-agent-drawer" id="support-agent-panel" aria-hidden="true">
+      <div class="support-agent-shell">
+        <div class="support-agent-side">
+          <button class="mascot-button" id="support-agent-mascot" type="button" aria-label="客服 Agent">
+            <span class="mascot-face">
+              <span class="mascot-ear left"></span>
+              <span class="mascot-ear right"></span>
+              <span class="mascot-eye left"></span>
+              <span class="mascot-eye right"></span>
+              <span class="mascot-cheek left"></span>
+              <span class="mascot-cheek right"></span>
+              <span class="mascot-mouth"></span>
+            </span>
+            <span class="mascot-body">
+              <span class="mascot-badge">GLM</span>
+            </span>
+          </button>
+          <div class="support-agent-status">
+            <div class="dock-title">Support Agent</div>
+            <div id="support-agent-mood" class="overview-title">待命</div>
+            <div id="support-agent-model" class="field-hint">glm-5.1</div>
+          </div>
+          <div class="button-row">
+            <button id="support-refresh-btn" class="teal-btn compact-btn" type="button">刷新诊断</button>
+            <button id="support-ingest-btn" class="ghost-btn compact-btn" type="button">排查拆解</button>
+            <button id="support-usage-btn" class="ghost-btn compact-btn" type="button">使用指南</button>
+          </div>
+          <div class="button-row" style="margin-top:4px;">
+            <button id="support-config-btn" class="ghost-btn compact-btn" type="button">⚙ 参数配置</button>
+          </div>
+        </div>
+        <div class="support-agent-main">
+          <div id="support-agent-diagnostics" class="support-diagnostics-grid"></div>
+          <div id="support-agent-config" class="ingest-config-panel" style="display:none;"></div>
+          <div id="support-agent-chat" class="support-chat-log"></div>
+          <div class="support-chat-input">
+            <input id="support-agent-input" type="text" placeholder="问一句：为什么拆解失败、下一步怎么用？" />
+            <button id="support-agent-send" class="teal-btn compact-btn" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主面板网格 -->
+    <section class="pos-grid" id="main-dashboard-grid">
+      <!-- 每日阅读卡片 -->
+      <article class="pos-panel wide" id="daily-reading-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">最新 Daily Reading 卡片</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/daily-reading">查看全部</a>
+        </div>
+        <div id="daily-card-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="book-digest-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">PDF 书籍拆解</div>
+          <div class="preview-toolbar" role="group" aria-label="拆解管道模式">
+            <button class="ghost-btn compact-btn active" type="button" id="book-mode-simple" data-pipeline-mode="simple">文本提取</button>
+            <button class="ghost-btn compact-btn" type="button" id="book-mode-spine" data-pipeline-mode="spine">SpineDigest 管道</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+          <input id="book-pdf-input" type="file" accept="application/pdf,.epub,.txt,.md" style="flex:1;min-width:260px;" />
+          <input id="book-title-input" type="text" placeholder="书名（可选）" style="flex:1;min-width:220px;" />
+          <button id="book-upload-btn" class="teal-btn compact-btn" type="button">上传并拆解</button>
+        </div>
+        <div id="book-spine-options" style="display:none;margin-top:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <input id="book-learning-goal-input" type="text" placeholder="学习目标（可选，如：掌握分布式系统核心概念）" style="flex:1;min-width:300px;" />
+          </div>
+          <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:flex-start;">
+            <textarea id="book-prompt-override-input" rows="2" placeholder="自定义费曼 Prompt（可选，留空使用默认模板）" style="flex:1;min-width:300px;"></textarea>
+          </div>
+        </div>
+        <div id="book-upload-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div class="dock-title-row" style="margin-top:16px;">
+          <div class="dock-title">已上传书籍</div>
+          <button id="book-list-refresh-btn" class="ghost-btn compact-btn" type="button">刷新列表</button>
+        </div>
+        <div id="book-list" class="pos-card-list" style="margin-top:8px;"></div>
+        <div id="book-detail" style="display:none;margin-top:12px;"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="sources-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">X / 公众号 / GitHub 信息源</div>
+          <button id="source-run-btn" class="ghost-btn compact-btn" type="button">运行一次采集</button>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center;">
+          <select id="source-type-select">
+            <option value="x_account">X 账号</option>
+            <option value="x_url">X 链接</option>
+            <option value="wechat_public_account">公众号</option>
+            <option value="wechat_article">公众号文章</option>
+            <option value="github">GitHub 项目</option>
+          </select>
+          <input id="source-value-input" type="text" placeholder="粘贴账号、链接或 GitHub URL" style="flex:1;min-width:260px;" />
+          <input id="source-collector-input" type="text" value="manual" placeholder="collector" style="width:140px;" />
+          <button id="source-add-btn" class="teal-btn compact-btn" type="button">添加</button>
+        </div>
+        <textarea id="source-notes-input" rows="3" placeholder="可选备注：粘贴帖子内容、GitHub 链接、采集器说明" style="width:100%;margin-top:10px;"></textarea>
+        <div id="source-watch-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div id="source-watch-list" class="pos-card-list" style="margin-top:12px;"></div>
+      </article>
+
+      <!-- 工程组件 -->
+      <article class="pos-panel" id="components-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">工程组件知识库</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/components">查看全部</a>
+        </div>
+        <div id="components-list" class="mini-stack"></div>
+      </article>
+
+      <!-- 飞书状态 -->
+      <article class="pos-panel" id="feishu-panel">
+        <div class="dock-title">飞书状态</div>
+        <div id="feishu-status" class="mini-stack"></div>
+      </article>
+
+      <!-- BotOps -->
+      <article class="pos-panel" id="botops-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">BotOps 状态</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops">查看</a>
+        </div>
+        <div id="botops-status" class="mini-stack"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-inbox-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Bot Inbox</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/inbox">全部</a>
+        </div>
+        <div id="botops-inbox-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-consensus-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Consensus Jobs</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/consensus">全部</a>
+        </div>
+        <div id="botops-consensus-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel wide-2" id="botops-errors-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">BotOps Errors</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/botops/errors">全部</a>
+        </div>
+        <div id="botops-error-list" class="pos-card-list"></div>
+      </article>
+
+      <article class="pos-panel" id="botops-channels-panel" style="display:none;">
+        <div class="dock-title">BotOps Channels</div>
+        <div id="botops-channel-list" class="mini-stack"></div>
+      </article>
+
+      <!-- 学习进度 -->
+      <article class="pos-panel" id="learning-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">学习进度</div>
+        </div>
+        <div id="learning-status" class="mini-stack"></div>
+      </article>
+
+      <!-- Product Loop -->
+      <article class="pos-panel" id="product-loop-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">产品闭环</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/product-loop">查看</a>
+        </div>
+        <div id="product-loop-status" class="mini-stack"></div>
+      </article>
+
+      <!-- Learning Roadmap -->
+      <article class="pos-panel" id="learning-roadmap-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">学习路线</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/learning-roadmap">查看</a>
+        </div>
+        <div id="learning-roadmap-status" class="mini-stack"></div>
+      </article>
+
+      <!-- Skills Registry -->
+      <article class="pos-panel wide-2" id="skills-registry-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">Skills Registry</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/learning-roadmap">学习路线</a>
+        </div>
+        <div id="skills-registry-status" class="mini-stack"></div>
+      </article>
+
+      <!-- Feynman Publishing -->
+      <article class="pos-panel wide-2" id="feynman-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">费曼输出与公开发布</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/feynman/output-debt">输出债务</a>
+        </div>
+        <div id="feynman-status" class="mini-stack"></div>
+      </article>
+
+      <!-- TeamOps -->
+      <article class="pos-panel wide-2" id="teamops-panel">
+        <div class="dock-title-row">
+          <div class="dock-title">TeamOps 控制塔</div>
+          <a class="ghost-btn compact-btn" href="/personal-os/team">查看团队页</a>
+        </div>
+        <div id="teamops-status" class="mini-stack"></div>
+      </article>
+
+      <!-- 调度器状态 -->
+      <article class="pos-panel" id="scheduler-panel">
+        <div class="dock-title">调度器</div>
+        <div id="scheduler-status" class="mini-stack"></div>
+      </article>
+
+      <!-- 知识库统计 -->
+      <article class="pos-panel" id="knowledge-stats-panel">
+        <div class="dock-title">知识库</div>
+        <div id="knowledge-stats" class="mini-stack"></div>
+      </article>
+
+      <!-- 最近知识页 -->
+      <article class="pos-panel wide-2" id="recent-kb-panel" style="grid-column:span 2;">
+        <div class="dock-title-row">
+          <div class="dock-title">最近知识库页面</div>
+        </div>
+        <div id="recent-kb-list" class="pos-card-list"></div>
+      </article>
+
+      <!-- 可视化引擎 -->
+      <article class="pos-panel wide-2" id="visualization-panel" style="display:none;">
+        <div class="dock-title-row">
+          <div class="dock-title">可视化引擎</div>
+          <button id="vis-refresh-btn" class="ghost-btn compact-btn" type="button">刷新</button>
+        </div>
+        <div class="dock-title-row" style="margin-top:8px;gap:8px;">
+          <button id="vis-render-sample-btn" class="teal-btn compact-btn" type="button">渲染示例</button>
+          <button id="vis-render-md-btn" class="ghost-btn compact-btn" type="button">渲染知识库 Mermaid</button>
+        </div>
+        <div id="vis-status" class="field-hint" style="margin-top:8px;min-height:20px;"></div>
+        <div id="vis-output" class="mini-stack" style="margin-top:12px;"></div>
+      </article>
+    </section>
+  </main>
+
+  <button id="support-agent-float" class="support-agent-float" type="button" aria-label="打开客服 Agent">
+    <span class="support-agent-float-face">🦞</span>
+    <span>Agent</span>
+  </button>
+
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+  </script>
+  <script src="/js/theme-manager.js"></script>
+  <script src="/js/mermaid-renderer.js"></script>
+  <script src="/js/markdown-preview.js"></script>
+  <script src="/personal-os.js"></script>
+</body>
+</html>

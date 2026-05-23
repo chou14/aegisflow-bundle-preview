@@ -1,0 +1,27 @@
+{
+  "generated_for": "learning-roadmap",
+  "publish": false,
+  "sources": [
+    {
+      "id": "feedback-control",
+      "title": "Feedback Control of Dynamic Systems",
+      "domain": "control-loop-product",
+      "use_for": ["personal", "team"],
+      "notes": "Control loop vocabulary for state, action, feedback, and update rules."
+    },
+    {
+      "id": "tiny-habits",
+      "title": "Tiny Habits",
+      "domain": "behavior-science",
+      "use_for": ["personal"],
+      "notes": "Behavior design reference for small actionable recommendations."
+    },
+    {
+      "id": "ddia",
+      "title": "Designing Data-Intensive Applications",
+      "domain": "data-engineering",
+      "use_for": ["personal", "team"],
+      "notes": "Event, schema, storage, and retrieval design."
+    }
+  ]
+}

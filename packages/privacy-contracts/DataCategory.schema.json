@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DataCategory",
+  "description": "数据分类",
+  "type": "object",
+  "required": ["category_id", "name", "sensitivity"],
+  "properties": {
+    "category_id": { "type": "string" },
+    "name": { "type": "string" },
+    "sensitivity": { "type": "string", "enum": ["personal", "sensitive_personal", "anonymous"] },
+    "retention_days": { "type": "number" },
+    "encryption_required": { "type": "boolean" },
+    "consent_required": { "type": "boolean" },
+    "pipl_basis": { "type": "string" }
+  }
+}

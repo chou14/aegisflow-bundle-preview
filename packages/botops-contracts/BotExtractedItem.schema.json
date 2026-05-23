@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/schemas/BotExtractedItem.schema.json",
+  "title": "BotExtractedItem",
+  "type": "object",
+  "required": ["id", "sourceEventId", "type", "status", "publish"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string" },
+    "sourceEventId": { "type": "string" },
+    "type": {
+      "type": "string",
+      "enum": ["github_repo", "link", "question", "command", "trend_item", "digest"]
+    },
+    "url": { "type": "string" },
+    "text": { "type": "string" },
+    "priority": {
+      "type": "string",
+      "enum": ["P0", "P1", "P2", "P3"]
+    },
+    "routing": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["raw", "pending", "queued", "processing", "failed", "rejected", "completed"]
+    },
+    "publish": { "const": false }
+  }
+}

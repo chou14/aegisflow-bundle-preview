@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aegisflow.dev/contracts/codex/CodexJob.schema.json",
+  "title": "CodexJob",
+  "description": "一个完整任务（Epic），包含多个 Step。",
+  "type": "object",
+  "required": ["job_id", "title", "domain", "priority", "steps", "status"],
+  "properties": {
+    "job_id": {
+      "type": "string",
+      "description": "Job 唯一 ID，格式 job_xxx_pN_NNN"
+    },
+    "title": {
+      "type": "string",
+      "description": "任务标题",
+      "maxLength": 200
+    },
+    "domain": {
+      "type": "string",
+      "description": "任务域",
+      "enum": ["teamops", "product_loop", "learning_roadmap", "engineering", "daily_reading", "infra", "other"]
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["P0", "P1", "P2", "P3"],
+      "description": "P0 最高"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["CREATED", "PLANNED", "QUEUED", "WAITING_FOR_CODEX_WINDOW", "SANDBOX_PREPARED", "CODEX_RUNNING", "CHECKPOINT_WRITTEN", "TESTING", "PASSED", "FAILED", "RATE_LIMITED", "NEEDS_HUMAN", "COMPLETED", "CANCELLED"]
+    },
+    "steps": {
+      "type": "array",
+      "description": "StepSpec 列表",
+      "items": { "$ref": "StepSpec.schema.json" }
+    },
+    "current_step_index": {
+      "type": "integer",
+      "description": "当前执行到第几步（0-based）",
+      "default": 0
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "rate_limit_events": {
+      "type": "array",
+      "description": "rate limit 事件记录",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "reason": { "type": "string" },
+          "step_id": { "type": "string" },
+          "resume_after": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "git_branch": {
+      "type": "string",
+      "description": "主分支名"
+    },
+    "handoff": {
+      "type": "object",
+      "description": "断点续跑信息",
+      "properties": {
+        "last_completed_step": { "type": "string" },
+        "last_checkpoint_at": { "type": "string", "format": "date-time" },
+        "pending_step": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

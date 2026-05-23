@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BookUploadJob",
+  "description": "书籍上传任务",
+  "type": "object",
+  "required": ["id", "original_filename", "format", "status", "upload_path"],
+  "properties": {
+    "id": { "type": "string", "description": "唯一标识" },
+    "original_filename": { "type": "string" },
+    "format": { "type": "string", "enum": ["pdf", "epub", "txt", "md"] },
+    "status": { "type": "string", "enum": ["uploaded", "preprocessing", "digesting", "digested", "error"] },
+    "upload_path": { "type": "string" },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "user_prompt": { "type": "string" },
+        "learning_goal": { "type": "string" }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

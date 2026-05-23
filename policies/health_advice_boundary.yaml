@@ -1,0 +1,32 @@
+# AegisFlow - 健康建议边界
+
+boundary:
+  scope: "general_wellness"
+  category: "low_risk_general_wellness_product"
+
+  allowed:
+    - "一般健康生活方式建议"
+    - "运动、睡眠、饮食优化"
+    - "压力管理和放松技巧"
+    - "工作习惯和时间管理"
+    - "自我量化跟踪和趋势分析"
+
+  prohibited:
+    - "疾病诊断"
+    - "医疗治疗建议"
+    - "药物推荐"
+    - "替代专业医疗意见"
+    - "急救指导"
+
+  disclaimer_default: "此建议属于一般健康生活方式建议，不构成医疗诊断或治疗。如有健康问题，请咨询专业医师。"
+
+review:
+  automatic_check: true
+  keyword_blocklist:
+    - "诊断"
+    - "治疗"
+    - "处方"
+    - "用药"
+    - "治愈"
+    - "病症"
+  human_review_threshold: "中高风险建议"

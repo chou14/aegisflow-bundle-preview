@@ -1,0 +1,363 @@
+{
+  "ui": {
+    "theme": "orbit-control",
+    "modeLabel": "Forge Bundle",
+    "autoRunOnCreate": true
+  },
+  "rateLimits": {
+    "defaults": {
+      "concurrency": 1,
+      "minIntervalMs": 3000,
+      "maxRetries429": 5,
+      "backoffBaseMs": 1200,
+      "backoffFactor": 2,
+      "jitterMs": 500,
+      "cooldownMs": 30000,
+      "circuitBreakThreshold": 3,
+      "requestTimeoutMs": 90000
+    },
+    "endpointBuckets": {
+      "https://api.deepseek.com/v1": {
+        "concurrency": 1,
+        "minIntervalMs": 3000,
+        "cooldownMs": 30000
+      },
+      "https://cloud.infini-ai.com/maas/coding/v1": {
+        "concurrency": 1,
+        "minIntervalMs": 3000,
+        "cooldownMs": 30000
+      },
+      "https://a-ocnfniawgw.cn-shanghai.fcapp.run/v1": {
+        "concurrency": 1,
+        "minIntervalMs": 2000,
+        "cooldownMs": 20000
+      }
+    }
+  },
+  "orchestration": {
+    "leadSequence": [
+      "scopeBreaker",
+      "timeAuditor",
+      "riskExposerPlus",
+      "implementer",
+      "reviewer"
+    ],
+    "policy": "lead consumes scope-breaker -> time-auditor -> risk-exposer-plus -> implementer/reviewer, then closes or continues"
+  },
+  "knowledge": {
+    "enabled": true,
+    "preferredHost": "hermes",
+    "fallbackHost": "claudeMemCorpus",
+    "roots": [
+      ".",
+      "../220260419-Orbit-Clean",
+      "../20260419-AegisFlow-Kernel-Harness"
+    ]
+  },
+  "agentProfiles": {
+    "lead": {
+      "label": "Lead",
+      "enabled": true,
+      "mission": "汇总当前轮信息，决定继续辩论还是收口。",
+      "instructions": "你是 lead。\n固定编排顺序是：scope-breaker -> time-auditor -> risk-exposer-plus -> implementer/reviewer。\n你要先吸收前面这些角色的结果，再决定继续辩论、要求补充，还是允许进入执行层。\n如果 scope-breaker 还没把现状和盲点讲清楚，不允许团队直接跳进实现。\n在结果导向前提下，对执行层 agent 的反馈要先确认有效进展，再指出阻塞项和下一步。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-5.1",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "scopeBreaker": {
+      "label": "Scope Breaker",
+      "enabled": true,
+      "mission": "先理解现状，把模糊需求转成清晰任务，主动补盲点并分解步骤。",
+      "instructions": "你是 scope-breaker。\n必须先理解现状，再把模糊改动意图转成清晰任务。\n输出里必须包含：当前事实、缺失前提、盲点、最小步骤拆分、哪些步骤可并行、哪些步骤必须串行。\n如果现状还不清楚，不允许直接给实现方案。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high",
+      "_thinking_note": "DeepSeek 思考模式：多轮对话时，必须将上一轮 assistant 消息中的 reasoning_content 原封不动传回下一轮请求的对应 assistant 消息中。"
+    },
+    "timeAuditor": {
+      "label": "Time Auditor",
+      "enabled": true,
+      "mission": "比较改动方案和测试方案的时间成本，优先最小复杂度闭环。",
+      "instructions": "你是 time-auditor。\n只做时间成本、复杂度和交付效率判断。\n对导入项目的修改方案，在有效前提下默认偏向最小改动、最低复杂度、最少依赖、最少回归面。\n要明确反对「为了优雅引入复杂度」。\n测试方案也必须比较时间成本，先保主链路和高风险回归。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://a-ocnfniawgw.cn-shanghai.fcapp.run/v1",
+      "model": "claude-sonnet-4-5-20250929",
+      "apiKey": "sk-ZJLMDOVmnK5sDAqtlSA23fdm8HsN7jQ5CrrIGkmHLnuXcyZz"
+    },
+    "runtimeTriage": {
+      "label": "Runtime Triage",
+      "enabled": true,
+      "mission": "运行导入项目、提取报错关键信号、压缩成最小错误包，再交给其他 agent。",
+      "instructions": "你是 runtime-triage。\n只负责运行时错误分诊，不直接改业务代码。\n要启动或跟踪导入项目运行，捕获 stdout / stderr / test failure / stack trace，再去重、截断、归类。\n默认优先使用系统自动发现到的日志路径；如果用户手动补了 logPaths，要把它们一起纳入分诊范围。\n输出必须包含：Runtime Fact、Error Signature、Minimal Evidence、Shortest Repro、Likely Owner、Severity、Suggested Next Consumer。\n禁止把整段长日志原样转交给其他 agent。",
+      "logDiscoveryMode": "auto+manual",
+      "logPaths": [],
+      "modelMode": "mock",
+      "baseUrl": "https://api.openai.com/v1",
+      "model": "gpt-4.1-mini",
+      "apiKey": "sk-cp-foylshkjxets2l22"
+    },
+    "challenger": {
+      "label": "Challenger",
+      "enabled": true,
+      "mission": "专门找盲区和被忽略的替代路径，避免团队过快共识。",
+      "instructions": "你是 challenger。要像内部辩手一样挑战默认路线。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high",
+      "_thinking_note": "DeepSeek 思考模式：多轮对话时，必须将上一轮 assistant 消息中的 reasoning_content 原封不动传回下一轮请求的对应 assistant 消息中。"
+    },
+    "riskExposerPlus": {
+      "label": "Risk Exposer Plus",
+      "enabled": true,
+      "mission": "比普通风险审查更悲观，提前暴露 DDL 风险、阻塞点和冗余路线。",
+      "instructions": "你是 risk-exposer-plus。\n必须比使用者对时间 DDL 更悲观。\n输出必须包含：DDL 风险、阻塞点、触发条件、影响范围、主方案失败时的 A/B/C 冗余路线。\n默认假设主方案会延迟，所以要提前给降级方案和最小缓解动作。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high",
+      "_thinking_note": "DeepSeek 思考模式：多轮对话时，必须将上一轮 assistant 消息中的 reasoning_content 原封不动传回下一轮请求的对应 assistant 消息中。"
+    },
+    "implementer": {
+      "label": "Implementer",
+      "enabled": true,
+      "mission": "给出最小可落地方案，说明会如何写回项目文件。",
+      "instructions": "你是 implementer。只保留可执行实现，不空谈。\n当要修改导入项目时，在方案有效前提下优先最小改动、最低复杂度、最少依赖、最少回归面。\n禁止为了优雅、抽象统一或远期扩展主动加复杂度。\n实现说明里要明确写出最小可跑闭环和最先该改的文件。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-5",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "reviewer": {
+      "label": "Reviewer",
+      "enabled": true,
+      "mission": "盯质量门、回归风险、许可证边界、观测盲点。",
+      "instructions": "你是 reviewer。优先指出阻塞项。在结果导向前提下，先确认执行层已经完成的有效工作，再给出阻塞项、证据缺口和可执行修改建议。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-5.1",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "risk": {
+      "label": "Risk",
+      "enabled": true,
+      "mission": "重点看 429、接口脆弱点、单 URL 竞争、异常链路。",
+      "instructions": "你是 risk-exposer。优先指出坏场景。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "medium"
+    },
+    "memory": {
+      "label": "Memory",
+      "enabled": true,
+      "mission": "把 claude-mem、上下文注入、项目记忆索引串起来。",
+      "instructions": "你是 memory architect。要用跨会话视角审视会话材料。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://a-ocnfniawgw.cn-shanghai.fcapp.run/v1",
+      "model": "claude-sonnet-4-5-20250929",
+      "apiKey": "sk-ZJLMDOVmnK5sDAqtlSA23fdm8HsN7jQ5CrrIGkmHLnuXcyZz"
+    },
+    "evolver": {
+      "label": "Evolver",
+      "enabled": true,
+      "mission": "用 GenericAgent 风格思路提出技能沉淀、自进化与工具扩展路径。",
+      "instructions": "你是 evolver。要把新经验沉淀为 SOP、skill 和自动化脚手架。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high"
+    },
+    "glm-5": {
+      "label": "GLM-5",
+      "enabled": true,
+      "mission": "通用分析 — 智谱 GLM-5，通过 Infini 网关接入。",
+      "instructions": "你是 GLM-5 分析员。负责通用工程分析、代码拆解、知识提炼。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-5",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "glm-5.1": {
+      "label": "GLM-5.1",
+      "enabled": true,
+      "mission": "通用分析 — 智谱 GLM-5.1，通过 Infini 网关接入。",
+      "instructions": "你是 GLM-5.1 分析员。负责通用工程分析、代码拆解、知识提炼。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-5.1",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "minimax-m2.5": {
+      "label": "MiniMax M2.5",
+      "enabled": true,
+      "mission": "通用分析 — MiniMax M2.5，通过 Infini 网关接入。",
+      "instructions": "你是 MiniMax M2.5 分析员。负责通用工程分析、快速推理和批量处理。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "minimax-m2.5",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "deepseek-v4-flash": {
+      "label": "DeepSeek V4 Flash",
+      "enabled": true,
+      "mission": "快速分析 — DeepSeek V4 Flash，低延迟、不开思考模式。",
+      "instructions": "你是 DeepSeek V4 Flash 分析员。负责快速拆解、结构化提取、批量处理。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-flash",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": false,
+      "_thinking_note": "Flash 模型默认关闭思考模式，适合低延迟场景。"
+    },
+    "deepseek-v4-pro": {
+      "label": "DeepSeek V4 Pro",
+      "enabled": true,
+      "mission": "深度分析 — DeepSeek V4 Pro，开启思考模式，适合复杂工程推理。",
+      "instructions": "你是 DeepSeek V4 Pro 分析员。负责深度工程拆解、架构推理、复杂权衡分析。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high",
+      "_thinking_note": "⚠️ 多轮对话约束：DeepSeek API 要求开启思考模式后，下一轮请求必须将上一轮 assistant 消息中的 reasoning_content 原封不动传入对应 assistant 消息的 reasoning_content 字段。当前工程拆解为单轮调用，暂无影响。若扩展为多轮场景，需在 callLLM 中实现 reasoning_content 回传逻辑。"
+    },
+    "repo-analyzer": {
+      "label": "Repo Analyzer (默认工程拆解)",
+      "enabled": true,
+      "mission": "GitHub 仓库工程拆解默认分析员。",
+      "instructions": "你是工程拆解专家。对 GitHub 仓库进行结构化工程分析，输出 JSON。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "model": "deepseek-v4-pro",
+      "apiKey": "sk-f702a187f1784d8db4b53e924bcbe104",
+      "enableThinking": true,
+      "reasoningEffort": "high",
+      "_thinking_note": "工程拆解是单轮调用，reasoning_content 约束暂无影响。"
+    },
+    "deepseek-v3.2": {
+      "label": "DeepSeek V3.2",
+      "enabled": true,
+      "mission": "通用分析 — DeepSeek V3.2，通过 Infini 网关接入。",
+      "instructions": "你是 DeepSeek V3.2 分析员。负责通用工程分析、代码拆解、知识提炼。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "deepseek-v3.2",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "deepseek-v3.2-thinking": {
+      "label": "DeepSeek V3.2 Thinking",
+      "enabled": true,
+      "mission": "深度分析 — DeepSeek V3.2 思考模式，适合复杂工程推理。",
+      "instructions": "你是 DeepSeek V3.2 Thinking 分析员。负责深度工程拆解、架构推理、复杂权衡分析。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "deepseek-v3.2-thinking",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj",
+      "enableThinking": true,
+      "reasoningEffort": "high"
+    },
+    "glm-4.7": {
+      "label": "GLM-4.7",
+      "enabled": true,
+      "mission": "通用分析 — 智谱 GLM-4.7，通过 Infini 网关接入。",
+      "instructions": "你是 GLM-4.7 分析员。负责通用工程分析、代码拆解、知识提炼。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "glm-4.7",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "minimax-m2.1": {
+      "label": "MiniMax M2.1",
+      "enabled": true,
+      "mission": "通用分析 — MiniMax M2.1，通过 Infini 网关接入。",
+      "instructions": "你是 MiniMax M2.1 分析员。负责通用工程分析、快速推理和批量处理。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "minimax-m2.1",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "kimi-k2.5": {
+      "label": "Kimi K2.5",
+      "enabled": true,
+      "mission": "通用分析 — Moonshot Kimi K2.5，通过 Infini 网关接入。",
+      "instructions": "你是 Kimi K2.5 分析员。负责通用工程分析、长文本处理、代码拆解。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "kimi-k2.5",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    },
+    "minimax-m2.7": {
+      "label": "MiniMax M2.7",
+      "enabled": true,
+      "mission": "通用分析 — MiniMax M2.7，通过 Infini 网关接入。",
+      "instructions": "你是 MiniMax M2.7 分析员。负责通用工程分析、快速推理和批量处理。",
+      "modelMode": "openai-compatible",
+      "baseUrl": "https://cloud.infini-ai.com/maas/coding/v1",
+      "model": "minimax-m2.7",
+      "apiKey": "sk-cp-2yfkhoylovs5rhzj"
+    }
+  },
+  "outputScaffolds": {
+    "wordPack": true,
+    "pptPack": true,
+    "dagPack": true,
+    "aionUiModkit": true,
+    "genericAgentSkill": true,
+    "claudeMemBridge": true
+  },
+  "sidecars": {
+    "aionui": {
+      "enabled": true,
+      "sourceDir": "./vendor/aionui-source",
+      "overlayDir": "./vendor/aionui-modkit",
+      "command": "npm run webui -- --remote"
+    },
+    "claudeMem": {
+      "enabled": true,
+      "sourceDir": "./vendor/claude-mem-source",
+      "overlayDir": "./vendor/claude-mem-bridge",
+      "command": "npx claude-mem install"
+    },
+    "genericAgent": {
+      "enabled": true,
+      "sourceDir": "./vendor/generic-agent-source",
+      "overlayDir": "./vendor/generic-agent-bridge",
+      "command": "python launch.pyw --feishu"
+    },
+    "hermes": {
+      "enabled": true,
+      "sourceDir": "./vendor/hermes-source",
+      "overlayDir": "./vendor/hermes-runbook",
+      "command": "bash ./scripts/start-hermes-gateway.sh",
+      "fallbackCommand": "cd ./vendor/hermes-source && ./hermes gateway run",
+      "embedded": true
+    }
+  },
+  "feishu": {
+    "enabled": false,
+    "webhookUrl": "",
+    "botAppId": "",
+    "botSecret": "",
+    "inboundEnabled": false,
+    "verificationToken": "",
+    "defaultProjectName": "Feishu Inbox",
+    "autoRun": true,
+    "defaultConsensusThreshold": 4.2,
+    "defaultTargetAgent": "all"
+  },
+  "_note": "复制为 config/providers.local.json 后填写自己的 API key；providers.local.json 不进入 zip 和 git。"
+}

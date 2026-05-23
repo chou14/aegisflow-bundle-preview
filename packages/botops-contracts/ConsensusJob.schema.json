@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/schemas/ConsensusJob.schema.json",
+  "title": "ConsensusJob",
+  "type": "object",
+  "required": ["id", "question", "status", "publish"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string" },
+    "question": { "type": "string", "minLength": 1 },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "running", "failed", "completed", "rejected"]
+    },
+    "participants": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "judge": { "type": "string" },
+    "reportPath": { "type": "string" },
+    "error": { "type": "string" },
+    "publish": { "const": false }
+  }
+}

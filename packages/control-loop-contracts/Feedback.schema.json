@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Feedback",
+  "description": "用户对建议的反馈",
+  "type": "object",
+  "required": ["feedback_id", "rec_id", "user_id", "timestamp", "rating"],
+  "properties": {
+    "feedback_id": { "type": "string" },
+    "rec_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "rating": { "type": "string", "enum": ["executed", "partially_executed", "ignored", "rejected"] },
+    "comment": { "type": "string" },
+    "actual_outcome": { "type": "string" }
+  }
+}

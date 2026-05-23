@@ -1,0 +1,65 @@
+visualization:
+  default_engine: mermaid
+  default_render_target: svg
+  default_publish: false
+
+  privacy:
+    allow_remote_render: false
+    kroki_base_url: "http://127.0.0.1:8000"
+    comfyui_base_url: "http://127.0.0.1:8188"
+    forbid_external_image_generation: true
+
+  engines:
+    mermaid:
+      enabled: true
+      frontend_render: true
+      server_render_via_kroki: true
+      default_types:
+        - flowchart
+        - sequence
+        - mindmap
+
+    kroki:
+      enabled: true
+      allowed_base_urls:
+        - "http://127.0.0.1:8000"
+        - "http://kroki:8000"
+      allowed_formats:
+        - svg
+        - png
+        - pdf
+
+    plantuml:
+      enabled: true
+      via_kroki: true
+
+    d2:
+      enabled: true
+      via_kroki: true
+
+    reactflow:
+      enabled: true
+      requires_nodes_edges: true
+
+    comfyui:
+      enabled: false
+      local_only: true
+      require_manual_enable: true
+
+  agent_requirements:
+    default_required_outputs:
+      - problem_dag
+      - execution_sequence
+      - learning_mindmap
+    require_diagram_for:
+      - engineering_decomposition
+      - learning_lesson
+      - project_factory_task
+      - teamops_report
+      - codex_autopilot_report
+      - feynman_output
+
+  validation:
+    reject_empty_diagram: true
+    reject_unclosed_code_block: true
+    fail_open_with_source: true

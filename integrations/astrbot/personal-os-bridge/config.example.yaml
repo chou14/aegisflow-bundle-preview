@@ -1,0 +1,58 @@
+personal_os:
+  base_url: "http://127.0.0.1:4339"
+  inbox_endpoint: "/api/bot/inbox"
+  command_endpoint: "/api/bot/command"
+  chat_endpoint: "/api/bot/chat"
+  outbox_endpoint: "/api/bot/outbox"
+  delivered_endpoint: "/api/bot/outbox/delivered"
+  api_token: "${AEGISFLOW_BOT_TOKEN}"
+  dry_run: false
+  http_timeout: 8
+  outbox_platforms:
+    - wechat
+    - feishu
+    - telegram
+
+platforms:
+  feishu:
+    enabled: true
+    allow_groups: []
+    auto_reply: true
+
+  wechat:
+    enabled: true
+    allow_groups: []
+    mode: read_only_pending
+    auto_reply: false
+
+filters:
+  process_only:
+    - mentions_bot
+    - slash_command
+    - github_url
+    - trend_keyword
+  ignore:
+    - image_only
+    - sticker
+    - voice
+    - red_packet
+
+commands:
+  enabled:
+    - save
+    - digest
+    - repo
+    - trend
+    - ask
+    - consensus
+    - status
+    - inbox
+    - kb
+    - team
+    - codex
+    - learn
+    - feynman
+
+rate_limit:
+  per_group_per_minute: 6
+  max_message_length: 6000

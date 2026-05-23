@@ -1,0 +1,15 @@
+{
+  "name": "PPT Illustration Template",
+  "description": "生成简洁 PPT 风格技术插图，蓝白配色，无人物",
+  "workflow": {
+    "nodes": []
+  },
+  "defaults": {
+    "positive_prompt": "clean technical diagram, blue and white color scheme, professional presentation style, no people",
+    "negative_prompt": "text, watermark, signature, human figures, cluttered, dark background",
+    "steps": 20,
+    "cfg_scale": 7,
+    "width": 1024,
+    "height": 768
+  }
+}

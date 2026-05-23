@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductLoopNormalizedEvent",
+  "type": "object",
+  "required": ["id", "rawEventId", "date", "source", "signals", "metrics", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "rawEventId": { "type": "string" },
+    "date": { "type": "string" },
+    "source": { "type": "string" },
+    "signals": { "type": "object" },
+    "metrics": { "type": "array" },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

@@ -1,0 +1,24 @@
+botops_policy:
+  raw_inbox_required: true
+  default_publish: false
+  astrbot_business_state: forbidden
+  allowed_commands:
+    - save
+    - digest
+    - repo
+    - trend
+    - ask
+    - consensus
+    - status
+    - inbox
+    - kb
+    - team
+    - codex
+    - learn
+    - feynman
+  repo_command:
+    routing: engineering_decomposition
+    execute_inline: false
+  errors:
+    dashboard_visible: true
+    silent_failure: forbidden

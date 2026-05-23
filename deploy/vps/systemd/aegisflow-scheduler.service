@@ -1,0 +1,9 @@
+[Unit]
+Description=AegisFlow Daily Scheduler
+After=network.target aegisflow.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -s -X POST http://localhost:3000/api/personal-os/daily-reading/run
+ExecStartPost=/usr/bin/curl -s -X POST http://localhost:3000/api/product-loop/run-daily
+User=root

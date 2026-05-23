@@ -1,0 +1,23 @@
+services:
+  kroki:
+    image: yuzutech/kroki:latest
+    container_name: aegisflow-kroki
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # P2 optional — 默认注释，需手动启用
+  # comfyui:
+  #   image: local/comfyui:latest
+  #   container_name: aegisflow-comfyui
+  #   ports:
+  #     - "127.0.0.1:8188:8188"
+  #   volumes:
+  #     - ./services/comfyui/workflows:/app/workflows
+  #     - ./artifacts/visual-assets:/app/output
+  #   restart: unless-stopped

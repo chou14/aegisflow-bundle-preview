@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductLoopWeeklyReport",
+  "type": "object",
+  "required": ["id", "range", "executionRate", "effectiveRate", "publish"],
+  "properties": {
+    "id": { "type": "string" },
+    "range": { "type": "object" },
+    "executionRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "effectiveRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "publish": { "type": "boolean", "const": false }
+  }
+}

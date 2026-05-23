@@ -1,0 +1,15 @@
+{
+  "name": "Feynman Card Cover Template",
+  "description": "费曼学习卡片封面图",
+  "workflow": {
+    "nodes": []
+  },
+  "defaults": {
+    "positive_prompt": "educational card cover, minimalist design, warm color tone, knowledge theme, elegant",
+    "negative_prompt": "text, watermark, signature, human figures, dark background, chaotic",
+    "steps": 20,
+    "cfg_scale": 7,
+    "width": 800,
+    "height": 600
+  }
+}

@@ -1,0 +1,37 @@
+# AegisFlow Personal OS - 隐私政策
+
+default_publish: false
+
+data_collection:
+  principle: "数据最小化，本地优先"
+  personal_info:
+    storage: "local_first"
+    encryption: "aes-256-gcm"
+    retention_days: 90
+    auto_delete: true
+
+  sensitive_personal_info:
+    definition: "健康数据、行为数据、生物特征"
+    consent: "separate_consent_required"
+    pipl_basis: "个人单独同意"
+    storage: "local_only"
+    sharing: "never_without_consent"
+
+user_rights:
+  access: true
+  correction: true
+  deletion: true
+  withdrawal: true
+  data_portability: true
+
+health_boundary:
+  scope: "一般健康生活方式建议"
+  not_medical: true
+  not_diagnosis: true
+  not_treatment: true
+  disclaimer_required: true
+
+audit:
+  access_log: true
+  consent_changes_logged: true
+  deletion_requests_logged: true

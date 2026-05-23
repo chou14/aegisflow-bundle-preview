@@ -1,0 +1,21 @@
+{
+  "spinedigest": {
+    "command": "npx",
+    "package": "@oomol-lab/spinedigest",
+    "timeout_ms": 600000,
+    "default_prompt_template": "default-spine-prompt",
+    "provider_preference": ["deepseek-v3", "openai-gpt4o"]
+  },
+  "pdf_craft": {
+    "command": "npx",
+    "package": "@oomol-lab/pdf-craft",
+    "timeout_ms": 300000,
+    "provider_preference": ["deepseek-v3"]
+  },
+  "output": {
+    "max_chunks_per_book": 200,
+    "max_snakes_per_book": 30,
+    "default_mermaid_types": ["flowchart", "mindmap"],
+    "curriculum_dag_format": "json+md"
+  }
+}

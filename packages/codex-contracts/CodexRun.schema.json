@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aegisflow.dev/contracts/codex/CodexRun.schema.json",
+  "title": "CodexRun",
+  "description": "一次 codex exec 的执行记录。",
+  "type": "object",
+  "required": ["run_id", "job_id", "step_id", "started_at", "status"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "job_id": { "type": "string" },
+    "step_id": { "type": "string" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "status": {
+      "type": "string",
+      "enum": ["RUNNING", "PASSED", "FAILED", "RATE_LIMITED", "TIMEOUT", "SANDBOX_ERROR", "CANCELLED"]
+    },
+    "exit_code": { "type": "integer" },
+    "stdout_file": { "type": "string" },
+    "stderr_file": { "type": "string" },
+    "git_commit": { "type": "string" },
+    "git_branch": { "type": "string" },
+    "diff_file": { "type": "string" },
+    "acceptance_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": { "type": "string" },
+          "passed": { "type": "boolean" },
+          "exit_code": { "type": "integer" }
+        }
+      }
+    },
+    "rate_limit_info": {
+      "type": "object",
+      "properties": {
+        "detected_at": { "type": "string", "format": "date-time" },
+        "estimated_resume": { "type": "string", "format": "date-time" },
+        "message": { "type": "string" }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "description": "关联的 checkpoint",
+      "properties": {
+        "checkpoint_id": { "type": "string" },
+        "checkpoint_file": { "type": "string" }
+      }
+    }
+  }
+}

@@ -62,6 +62,25 @@ function validateContracts() {
   requireFile('contracts/schemas/raw_source.schema.json');
   requireFile('contracts/schemas/wiki_page.schema.json');
   requireFile('contracts/schemas/daily_lesson.schema.json');
+  requireFile('schemas/product-loop/raw_event.schema.json');
+  requireFile('schemas/product-loop/normalized_event.schema.json');
+  requireFile('schemas/product-loop/daily_state.schema.json');
+  requireFile('schemas/product-loop/recommendation.schema.json');
+  requireFile('schemas/product-loop/feedback.schema.json');
+  requireFile('schemas/product-loop/weekly_report.schema.json');
+  requireFile('schemas/teamops/task_card.schema.json');
+  requireFile('schemas/teamops/risk_report.schema.json');
+  requireFile('packages/botops-contracts/BotInboxEvent.schema.json');
+  requireFile('packages/botops-contracts/BotExtractedItem.schema.json');
+  requireFile('packages/botops-contracts/BotCommand.schema.json');
+  requireFile('packages/botops-contracts/ConsensusJob.schema.json');
+  requireFile('packages/botops-contracts/TrendItem.schema.json');
+  requireFile('packages/feynman-publishing/index.js');
+  requireFile('scripts/feynman/generate-output-task.js');
+  requireFile('scripts/feynman/create-feynman-draft.js');
+  requireFile('scripts/feynman/scan-sensitive-content.js');
+  requireFile('scripts/publish/sync-publishable-notes.js');
+  requireFile('scripts/publish/build-public-site.js');
 }
 
 function validatePolicies() {
@@ -69,8 +88,15 @@ function validatePolicies() {
     'policies/collection_policy.yaml',
     'policies/memory_policy.yaml',
     'policies/personal_policy.yaml',
+    'policies/privacy_policy.yaml',
     'policies/retrieval_policy.yaml',
-    'policies/sandbox_policy.yaml'
+    'policies/sandbox_policy.yaml',
+    'policies/teamops_policy.yaml',
+    'policies/publishing_policy.yaml',
+    'policies/botops_policy.yaml',
+    'policies/consensus_policy.yaml',
+    'policies/channel_policy.yaml',
+    'policies/no_fallback_policy.yaml'
   ];
 
   for (const policyFile of policyFiles) {
@@ -88,6 +114,18 @@ function validatePolicies() {
   }
   if (!Array.isArray(sandboxPolicy?.deny) || !sandboxPolicy.deny.includes('push_to_main')) {
     throw new Error('policies/sandbox_policy.yaml must deny push_to_main');
+  }
+  const privacyPolicy = readYaml('policies/privacy_policy.yaml');
+  const teamopsPolicy = readYaml('policies/teamops_policy.yaml');
+  const publishingPolicy = readYaml('policies/publishing_policy.yaml');
+  if (privacyPolicy?.default_publish !== false) {
+    throw new Error('policies/privacy_policy.yaml must keep default_publish=false');
+  }
+  if (!Array.isArray(teamopsPolicy?.risk_detection?.forbidden_labels) || !teamopsPolicy.risk_detection.forbidden_labels.includes('不靠谱')) {
+    throw new Error('policies/teamops_policy.yaml must define forbidden personality labels');
+  }
+  if (publishingPolicy?.publishing?.default_publish !== false || publishingPolicy?.publishing?.require_sensitivity_public !== true) {
+    throw new Error('policies/publishing_policy.yaml must keep public publishing gated');
   }
 }
 

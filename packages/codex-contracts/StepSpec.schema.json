@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aegisflow.dev/contracts/codex/StepSpec.schema.json",
+  "title": "Codex StepSpec",
+  "description": "单个 Codex 执行步骤的最小规格。每次 codex exec 只拿一个 StepSpec。",
+  "type": "object",
+  "required": ["job_id", "step_id", "title", "repo", "branch", "allowed_files", "acceptance", "prompt_file"],
+  "properties": {
+    "job_id": {
+      "type": "string",
+      "description": "所属 Job ID"
+    },
+    "step_id": {
+      "type": "string",
+      "description": "本 Step 唯一 ID，格式 step_NNN"
+    },
+    "title": {
+      "type": "string",
+      "description": "简短描述本步骤做什么",
+      "maxLength": 200
+    },
+    "repo": {
+      "type": "string",
+      "description": "目标仓库目录名"
+    },
+    "worktree": {
+      "type": "string",
+      "description": "独立 worktree 路径，为空则自动创建"
+    },
+    "branch": {
+      "type": "string",
+      "description": "Git 分支名",
+      "pattern": "^autopilot/"
+    },
+    "allowed_files": {
+      "type": "array",
+      "description": "允许修改的文件 glob 列表",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "forbidden_paths": {
+      "type": "array",
+      "description": "禁止访问的路径",
+      "items": { "type": "string" },
+      "default": ["~/.ssh", "~/.aws", "~/.config", "~/Documents", "~/Desktop/private"]
+    },
+    "acceptance": {
+      "type": "array",
+      "description": "验收命令列表，全部返回 0 才算通过",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "prompt_file": {
+      "type": "string",
+      "description": "Prompt 文件路径"
+    },
+    "priority": {
+      "type": "integer",
+      "description": "优先级：1=最高(code相关), 5=最低(文档类)",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 5
+    },
+    "max_minutes": {
+      "type": "integer",
+      "description": "最大执行分钟数",
+      "default": 40,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "max_files": {
+      "type": "integer",
+      "description": "最多修改文件数",
+      "default": 12
+    },
+    "requires_codex": {
+      "type": "boolean",
+      "description": "是否需要 Codex 模型",
+      "default": true
+    },
+    "dependencies": {
+      "type": "array",
+      "description": "依赖的 step_id 列表",
+      "items": { "type": "string" }
+    },
+    "metadata": {
+      "type": "object",
+      "description": "额外元数据"
+    }
+  }
+}

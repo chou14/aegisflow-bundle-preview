@@ -1,0 +1,20 @@
+default_publish: false
+risk_detection:
+  forbidden_labels:
+    - 态度差
+    - 不靠谱
+    - 没责任心
+    - 能力不行
+  allowed_signals:
+    - missing_standup
+    - task_no_update_24h
+    - task_no_update_48h
+    - review_timeout
+    - promise_unresolved
+    - repeated_delay
+    - completed_without_acceptance
+  output_style:
+    - 只描述事实信号
+    - 只描述交付风险
+    - 给 leader 建议动作
+    - 不公开羞辱成员

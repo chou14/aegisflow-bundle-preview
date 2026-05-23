@@ -1,0 +1,14 @@
+name: personal-os-bridge
+desc: Forward AstrBot Feishu/WeChat messages into AegisFlow Personal OS Bot Inbox.
+help: README.md
+version: 0.1.0
+author: AegisFlow
+repo: https://github.com/chou14/aegisflow-personal-os-engineering
+tags:
+  - aegisflow
+  - personal-os
+  - botops
+platforms:
+  - lark
+  - gewechat
+  - aiocqhttp

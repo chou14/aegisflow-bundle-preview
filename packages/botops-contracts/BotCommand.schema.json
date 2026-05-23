@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegisflow.local/schemas/BotCommand.schema.json",
+  "title": "BotCommand",
+  "type": "object",
+  "required": ["id", "command", "routing", "status", "publish"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string" },
+    "command": {
+      "type": "string",
+      "enum": [
+        "save",
+        "digest",
+        "repo",
+        "trend",
+        "ask",
+        "consensus",
+        "status",
+        "inbox",
+        "kb",
+        "team",
+        "codex",
+        "learn",
+        "feynman",
+        "unknown"
+      ]
+    },
+    "args": { "type": "string" },
+    "routing": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "dry_run", "failed", "completed", "rejected"]
+    },
+    "publish": { "const": false }
+  }
+}

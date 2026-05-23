@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aegisflow.dev/contracts/codex/QuotaWindow.schema.json",
+  "title": "QuotaWindow",
+  "description": "Codex 额度窗口定义。不绕过限制，只感知和调度。",
+  "type": "object",
+  "required": ["provider", "mode", "window_hours"],
+  "properties": {
+    "provider": {
+      "type": "string",
+      "description": "额度提供方",
+      "default": "codex"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["rolling_window", "fixed_schedule", "manual"],
+      "description": "窗口模式"
+    },
+    "window_hours": {
+      "type": "number",
+      "description": "窗口间隔小时数",
+      "default": 5
+    },
+    "window_start_hour": {
+      "type": "integer",
+      "description": "fixed_schedule 模式下的起始小时(UTC)",
+      "default": 0
+    },
+    "conservative_buffer_minutes": {
+      "type": "integer",
+      "description": "窗口结束前的缓冲分钟数",
+      "default": 15
+    },
+    "user_defined_reset_times": {
+      "type": "array",
+      "description": "用户自定义重置时间 (HH:MM UTC)",
+      "items": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" }
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "是否启用额度感知",
+      "default": true
+    },
+    "max_parallel_codex_runs": {
+      "type": "integer",
+      "description": "最大并行 Codex 执行数",
+      "default": 1,
+      "minimum": 1
+    },
+    "cooldown_strategy": {
+      "type": "string",
+      "enum": ["wait_until_next_window", "exponential_backoff", "manual_only"],
+      "description": "rate limit 后的冷却策略",
+      "default": "wait_until_next_window"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{$APP_DOMAIN} {
+    encode gzip zstd
+
+    # 书本知识分解 → easonlife-assistant
+    # handle_path: 匹配 /assistant /assistant/ /assistant/... 并自动去掉 /assistant 前缀
+    handle_path /assistant* {
+        reverse_proxy easonlife:8787
+    }
+
+    # 主站 → aegisflow-app
+    reverse_proxy aegisflow:3000
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}
+
+{$BLOG_DOMAIN} {
+    encode gzip zstd
+    root * /srv/blog
+    file_server
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}
+
+{$GIT_DOMAIN} {
+    encode gzip zstd
+    reverse_proxy gitea:3000
+}
+
+# P1 optional: AstrBot WebUI
+# {$BOT_DOMAIN} {
+#     encode gzip zstd
+#     reverse_proxy astrobot:6180
+# }

@@ -1,0 +1,25 @@
+{
+  "teamops": {
+    "standup_time": "09:30",
+    "review_timeout_hours": 24,
+    "p0_no_update_warning_hours": 24,
+    "p0_no_update_high_risk_hours": 48,
+    "weekly_retro_time": "Friday 21:00",
+    "risk_policy": {
+      "allowed_signals": [
+        "missing_standup",
+        "task_no_update_24h",
+        "task_no_update_48h",
+        "review_timeout",
+        "promise_unresolved",
+        "repeated_delay",
+        "completed_without_acceptance"
+      ],
+      "forbidden_labels": ["态度差", "不靠谱", "没责任心", "能力不行"]
+    },
+    "feishu": {
+      "dry_run": true,
+      "webhook_url_env": "FEISHU_WEBHOOK_URL"
+    }
+  }
+}

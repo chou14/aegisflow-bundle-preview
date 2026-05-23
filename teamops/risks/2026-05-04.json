@@ -1,0 +1,249 @@
+{
+  "id": "risk_report_2026-05-04",
+  "date": "2026-05-04",
+  "generatedAt": "2026-05-04T00:04:37.737Z",
+  "risks": [
+    {
+      "id": "risk_c54f40c81d",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_001",
+      "evidence": [
+        "hoursSinceUpdate=33",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e181a2cfc6",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_003",
+      "evidence": [
+        "hoursSinceUpdate=33",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_17fb9bfd2f",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_005",
+      "evidence": [
+        "hoursSinceUpdate=33",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_005c2537bd",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_007",
+      "evidence": [
+        "hoursSinceUpdate=33",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_b60087a878",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_009",
+      "evidence": [
+        "hoursSinceUpdate=32",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_7583ff3d16",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_011",
+      "evidence": [
+        "hoursSinceUpdate=32",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_d20df535fc",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_013",
+      "evidence": [
+        "hoursSinceUpdate=32",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_53c9f6457c",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "task_no_update_24h",
+      "subject": "task_20260502_015",
+      "evidence": [
+        "hoursSinceUpdate=32",
+        "status=in_progress",
+        "priority=P0"
+      ],
+      "recommendation": "当前任务 24 小时无更新，建议补充最新证据路径或更新阻塞。",
+      "createdAt": "2026-05-04T00:04:37.736Z",
+      "publish": false
+    },
+    {
+      "id": "risk_0ec4e8278d",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_015",
+      "evidence": [
+        "hoursOpen=32",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_4621e1a32f",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_013",
+      "evidence": [
+        "hoursOpen=32",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_e1e6d14a01",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_011",
+      "evidence": [
+        "hoursOpen=32",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_5aa79eaca1",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_009",
+      "evidence": [
+        "hoursOpen=32",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_9f3080d340",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_007",
+      "evidence": [
+        "hoursOpen=33",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_74e7f45aa7",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_005",
+      "evidence": [
+        "hoursOpen=33",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_4b4572cd79",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_003",
+      "evidence": [
+        "hoursOpen=33",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    },
+    {
+      "id": "risk_aeed00fc6b",
+      "date": "2026-05-04",
+      "level": "medium",
+      "signal": "review_timeout",
+      "subject": "review_20260502_001",
+      "evidence": [
+        "hoursOpen=33",
+        "taskId=task_20260502_001"
+      ],
+      "recommendation": "当前 Review 超时，建议确认 reviewer 下一步或拆出可先合入的低风险部分。",
+      "createdAt": "2026-05-04T00:04:37.737Z",
+      "publish": false
+    }
+  ],
+  "allowedSignals": [
+    "missing_standup",
+    "task_no_update_24h",
+    "task_no_update_48h",
+    "review_timeout",
+    "promise_unresolved",
+    "repeated_delay",
+    "completed_without_acceptance"
+  ],
+  "publish": false
+}

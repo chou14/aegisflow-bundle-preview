@@ -1,0 +1,75 @@
+{
+  "dailyLimit": 8,
+  "pushFeishu": true,
+  "sources": [
+    {
+      "id": "openai-news",
+      "name": "OpenAI News",
+      "type": "openai",
+      "url": "https://openai.com/news/rss.xml",
+      "limit": 3,
+      "tags": ["openai", "ai-engineering"],
+      "fallbackItems": [
+        {
+          "title": "OpenAI API engineering watch",
+          "url": "https://openai.com/news/",
+          "summary": "Track OpenAI product, API, and model updates. Convert relevant changes into Personal OS engineering notes."
+        }
+      ]
+    },
+    {
+      "id": "anthropic-engineering",
+      "name": "Claude / Anthropic Engineering",
+      "type": "claude",
+      "url": "https://www.anthropic.com/news/rss.xml",
+      "limit": 3,
+      "tags": ["claude", "ai-engineering"],
+      "fallbackItems": [
+        {
+          "title": "Claude engineering watch",
+          "url": "https://www.anthropic.com/news",
+          "summary": "Track Claude and Anthropic engineering posts and convert durable ideas into DAG learning cards."
+        }
+      ]
+    },
+    {
+      "id": "github-ai-trending",
+      "name": "GitHub AI Repositories",
+      "type": "github",
+      "query": "topic:ai stars:>1000",
+      "sort": "stars",
+      "limit": 3,
+      "tags": ["github", "open-source", "repo-analysis"],
+      "fallbackItems": [
+        {
+          "title": "GitHub AI repository watch",
+          "url": "https://github.com/topics/ai",
+          "summary": "Watch high-signal AI repositories and extract repo maps, implementation DAGs, and reusable engineering patterns."
+        }
+      ]
+    },
+    {
+      "id": "manual-inbox",
+      "name": "Manual Inbox",
+      "type": "inbox",
+      "path": "knowledge/daily-reading/inbox",
+      "limit": 5,
+      "tags": ["manual", "inbox"]
+    },
+    {
+      "id": "seed-personal-os",
+      "name": "Personal OS Seed",
+      "type": "manual",
+      "limit": 2,
+      "tags": ["personal-os", "first-principles"],
+      "items": [
+        {
+          "title": "First principles learning loop",
+          "url": "",
+          "summary": "Use first principles and physical constraints as the long-term judgment layer: observe, model, test, update, and write back."
+        }
+      ]
+    }
+  ]
+}
+

@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "NormalizedEvent",
+  "description": "从 RawEvent 归一化后的标准化事件",
+  "type": "object",
+  "required": ["event_id", "raw_event_id", "source", "timestamp", "metric", "value"],
+  "properties": {
+    "event_id": { "type": "string" },
+    "raw_event_id": { "type": "string" },
+    "source": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "metric": { "type": "string", "description": "标准化指标名" },
+    "value": {},
+    "unit": { "type": "string" },
+    "category": { "type": "string", "enum": ["physical", "cognitive", "behavioral", "context"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}

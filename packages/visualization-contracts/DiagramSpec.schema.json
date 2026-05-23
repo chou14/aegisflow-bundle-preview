@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiagramSpec",
+  "type": "object",
+  "required": ["id", "title", "intent", "engine", "diagram_type", "source"],
+  "properties": {
+    "id": { "type": "string" },
+    "title": { "type": "string" },
+    "intent": {
+      "type": "string",
+      "enum": [
+        "engineering_decomposition",
+        "learning_progress",
+        "task_dependency",
+        "teamops_status",
+        "feynman_output",
+        "project_factory",
+        "codex_autopilot",
+        "public_blog"
+      ]
+    },
+    "engine": {
+      "type": "string",
+      "enum": ["mermaid", "plantuml", "d2", "graphviz", "reactflow", "comfyui"]
+    },
+    "diagram_type": {
+      "type": "string",
+      "enum": [
+        "flowchart",
+        "sequence",
+        "mindmap",
+        "component",
+        "deployment",
+        "state",
+        "dataflow",
+        "validation_dag",
+        "interactive_dag",
+        "visual_asset"
+      ]
+    },
+    "source": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "edges": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "render": {
+      "type": "object",
+      "properties": {
+        "formats": {
+          "type": "array",
+          "items": { "enum": ["svg", "png", "pdf", "html"] }
+        },
+        "theme": { "type": "string" },
+        "use_kroki": { "type": "boolean" }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "source_ref": { "type": "string" },
+        "created_by": { "type": "string" },
+        "created_at": { "type": "string" },
+        "publish": { "type": "boolean", "default": false },
+        "sensitivity": { "type": "string", "enum": ["private", "internal", "public"] }
+      }
+    }
+  }
+}
