@@ -198,9 +198,10 @@ This matrix separates deterministic MVP checks from planned external service che
 |---|---|---|---|
 | P.BD1 | 异步轮询模式 | `bash scripts/acceptance/verify_book_digest.sh` | `/api/book-digest/start` 返回 `status:processing`，`/api/book-digest/progress/:id` 返回含 `phase` 和 `message` 的进度对象 |
 | P.BD2 | 进度回调链完整 | 同上 | spine-runner → index → server.js digestJobs → progress API 全链路 phase 字段覆盖：spine_digest / sdpub_parse / mermaid / curriculum_dag / feynman / complete |
-| P.BD3 | 产物路径透明 | 同上 | `digestBook` 返回值包含 `artifacts` 对象，含 upload / text / sdpub / mermaid / curriculumDag / feynmanCards 全部路径 |
+| P.BD3 | 产物路径透明 | 同上 | `digestBook` 与 `/api/book-digest/result/:id` 返回值包含 `artifacts` 对象，含 upload / text / sdpub / mermaid / curriculumDag / feynmanCards 全部路径，且 `/api/book-digest/artifact` 可按路径读取多类产物 |
 | P.BD4 | 结构类比学习法四维框架 | 同上 | prompt 包含锚定/问题同构/发展链路/边界纠偏四个维度；费曼卡片模板包含对应四维章节 |
 | P.BD5 | Curriculum DAG 语义边 | 同上 | DAG 包含 concept_dependency / prerequisite / cross_reference 边类型，meta 包含 edge_types 统计 |
 | P.BD6 | 前端异步轮询 | 同上 | 上传/拆解/重新拆解均使用 `pollSpineDigestProgress` 轮询，不再依赖同步返回 |
 | P.BD7 | 内容非占位符 | 同上 | 费曼卡片包含锚定/问题同构/发展链路/边界纠偏实际内容而非"待补充"占位符 |
 | P.BD8 | PDF 提取环境 | 同上 | pdfplumber 或 pdftotext 至少一个可用 |
+| P.BD9 | 拆解链路可追踪 | 同上 | 分片上传、SpineDigest 启动、进度、完成、失败和产物读取日志携带 `traceId`，`/api/personal-os/ingest-trace` 可按该 trace 查询 book-digest 过程 |

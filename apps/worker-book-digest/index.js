@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const AdmZip = require('adm-zip');
 const logger = require('./logger');
 const pdfPreprocessor = require('./pdf-preprocessor');
 const spineRunner = require('./spine-runner');
@@ -59,9 +60,10 @@ function loadConfig(root) {
  * @param {string} options.bookId - 唯一标识
  * @param {string} [options.promptOverride] - 自定义 prompt
  * @param {string} [options.learningGoal] - 学习目标
+ * @param {string} [options.traceId] - 本次拆解链路标识
  * @returns {object} 拆解结果
  */
-async function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal, onProgress }) {
+async function digestBook({ root, filePath, title, bookId, promptOverride, learningGoal, traceId, onProgress }) {
   const config = loadConfig(root);
   const textsDir = path.join(root, 'runtime', 'book-digest', 'texts');
   ensureDir(textsDir);
@@ -70,20 +72,35 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
   let inputForSpine = filePath;
   let preprocessingDone = false;
 
+  logger.log({
+    root,
+    op: 'digest.start',
+    bookId,
+    status: 'ok',
+    traceId,
+    extra: {
+      title,
+      learning_goal: learningGoal || '',
+      input_path: path.relative(root, filePath),
+      input_ext: ext || 'unknown'
+    }
+  });
+
   // 阶段 1：PDF 预处理（pdfplumber → pdftotext → literal scan）
   //   如果已存在提取好的 .txt 文件，跳过预处理
   if (ext === '.pdf') {
     const txtCandidate = path.join(textsDir, `${path.basename(filePath, '.pdf')}.txt`);
     if (fs.existsSync(txtCandidate) && fs.statSync(txtCandidate).size > 500) {
-      logger.log({ root, op: 'preprocess.skip', bookId, status: 'ok', extra: { reason: 'txt_exists', path: txtCandidate } });
+      logger.log({ root, op: 'preprocess.skip', bookId, status: 'ok', traceId, extra: { reason: 'txt_exists', path: path.relative(root, txtCandidate) } });
       inputForSpine = txtCandidate;
       preprocessingDone = true;
     } else {
-      logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', extra: { from: 'pdf' } });
+      logger.log({ root, op: 'preprocess.start', bookId, status: 'ok', traceId, extra: { from: 'pdf' } });
       const result = pdfPreprocessor.preprocessPdf({
         root,
         inputPath: filePath,
         outputDir: textsDir,
+        traceId,
         config: config.spinedigest || config.pdf_craft || {}
       });
       inputForSpine = result.epubPath; // 本地模式返回 .txt 路径
@@ -96,7 +113,7 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
 
   // 阶段 2：SpineDigest 拆解（带 LLM 深度拆解）
   const prompt = loadSpinePrompt(root, promptOverride);
-  logger.log({ root, op: 'spine.digest.start', bookId, status: 'ok' });
+  logger.log({ root, op: 'spine.digest.start', bookId, status: 'ok', traceId });
 
   // 封装 onProgress 回调：同时回调调用方并记录阶段信息
   const spineProgress = onProgress
@@ -111,14 +128,16 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
     outputDir: textsDir,
     prompt,
     config: config.spinedigest || {},
-    onProgress: spineProgress
+    onProgress: spineProgress,
+    traceId
   });
 
   // 阶段 3：.sdpub 解析
   if (onProgress) onProgress({ phase: 'sdpub_parse', done: 0, total: 1, message: '解析拆解产物…' });
   const { chunks, snakes, summaries, meta } = sdpubParser.parseSdpub({
     root,
-    sdpubPath: spineResult.sdpubPath
+    sdpubPath: spineResult.sdpubPath,
+    traceId
   });
 
   // 阶段 4：Mermaid 知识图谱生成
@@ -128,7 +147,8 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
     bookId,
     chunks,
     snakes,
-    title
+    title,
+    traceId
   });
 
   // 写入 Mermaid 源码到 knowledge 目录
@@ -173,13 +193,13 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
   // 阶段 5：Curriculum DAG
   if (onProgress) onProgress({ phase: 'curriculum_dag', done: 0, total: 1, message: '构建课程 DAG…' });
   const dag = curriculumBuilder.buildCurriculumDAG({
-    root, bookId, title, chunks, snakes
+    root, bookId, title, chunks, snakes, traceId
   });
 
   // 阶段 6：费曼知识卡
   if (onProgress) onProgress({ phase: 'feynman', done: 0, total: 1, message: '生成费曼知识卡…' });
   const feynmanResult = feynmanFiller.fillFeynmanCards({
-    root, bookId, title, chunks, summaries
+    root, bookId, title, chunks, summaries, traceId
   });
 
   if (onProgress) onProgress({ phase: 'complete', done: 1, total: 1, message: '拆解完成' });
@@ -189,6 +209,7 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
     op: 'digest.complete',
     bookId,
     status: 'ok',
+    traceId,
     extra: {
       chunks_count: chunks.length,
       snakes_count: snakes.length,
@@ -205,6 +226,7 @@ async function digestBook({ root, filePath, title, bookId, promptOverride, learn
   return {
     ok: true,
     bookId,
+    traceId,
     status: 'digested',
     chunks_count: chunks.length,
     snakes_count: snakes.length,
@@ -249,6 +271,16 @@ function getBookBasename(root, bookId) {
   return path.basename(mainFile, path.extname(mainFile));
 }
 
+function readSdpubMeta(sdpubPath) {
+  try {
+    const zip = new AdmZip(sdpubPath);
+    const metaEntry = zip.getEntry('meta.json') || zip.getEntries().find((entry) => entry.entryName.endsWith('/meta.json'));
+    return metaEntry ? JSON.parse(metaEntry.getData().toString('utf8')) : {};
+  } catch (_) {
+    return {};
+  }
+}
+
 /**
  * 查询指定书籍的拆解状态。
  * 通过检查 runtime 目录中的文件存在性推断状态。
@@ -276,7 +308,9 @@ function getStatus(root, bookId) {
     (f) => (f.startsWith(bookId) || (basename && f.startsWith(basename))) && f.endsWith('.sdpub')
   );
   if (sdpubFile) {
-    return { bookId, status: 'digested', sdpubPath: path.relative(root, path.join(textsDir, sdpubFile)) };
+    const sdpubPath = path.join(textsDir, sdpubFile);
+    const meta = readSdpubMeta(sdpubPath);
+    return { bookId, status: 'digested', sdpubPath: path.relative(root, sdpubPath), traceId: meta.trace_id || meta.traceId || null };
   }
 
   // 检查文本提取已完成，等待 LLM 拆解

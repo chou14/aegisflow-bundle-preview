@@ -15,9 +15,10 @@ const logger = require('./logger');
  * @param {object} options
  * @param {string} options.root - 项目根目录
  * @param {string} options.sdpubPath - .sdpub 文件绝对路径
+ * @param {string} [options.traceId] - 本次拆解链路标识
  * @returns {{ chunks: object[], snakes: object[], summaries: object[], meta: object }}
  */
-function parseSdpub({ root, sdpubPath }) {
+function parseSdpub({ root, sdpubPath, traceId = '' }) {
   const bookId = path.basename(sdpubPath, '.sdpub');
 
   if (!fs.existsSync(sdpubPath)) {
@@ -61,6 +62,7 @@ function parseSdpub({ root, sdpubPath }) {
         op: 'sdpub.parse.entry',
         bookId,
         status: 'warn',
+        traceId,
         extra: { entry: name, error: String(parseErr.message || parseErr).slice(0, 200) }
       });
     }
@@ -71,6 +73,7 @@ function parseSdpub({ root, sdpubPath }) {
     op: 'sdpub.parse',
     bookId,
     status: 'ok',
+    traceId,
     extra: { chunks_count: chunks.length, snakes_count: snakes.length, summaries_count: summaries.length }
   });
 

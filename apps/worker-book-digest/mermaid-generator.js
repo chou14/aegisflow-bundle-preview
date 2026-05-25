@@ -144,9 +144,10 @@ function generateSnakeFlow(snakes = []) {
  * @param {object[]} options.chunks
  * @param {object[]} options.snakes
  * @param {string} options.title - 书籍标题
+ * @param {string} [options.traceId] - 本次拆解链路标识
  * @returns {{ chapterTopo: string, mindmap: string, snakeFlow: string }}
  */
-function generateAll({ root, bookId, chunks, snakes, title }) {
+function generateAll({ root, bookId, chunks, snakes, title, traceId = '' }) {
   const chapterTopo = generateChapterTopo(snakes, chunks);
   const mindmap = generateMindmap(chunks, title);
   const snakeFlow = generateSnakeFlow(snakes);
@@ -156,6 +157,7 @@ function generateAll({ root, bookId, chunks, snakes, title }) {
     op: 'mermaid.generate',
     bookId,
     status: 'ok',
+    traceId,
     extra: {
       chapter_topo_lines: chapterTopo.split('\n').length,
       mindmap_lines: mindmap.split('\n').length,

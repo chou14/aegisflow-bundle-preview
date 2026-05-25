@@ -128,7 +128,7 @@ function extractSemanticEdges(bookId, chunks) {
  * @param {object[]} options.snakes
  * @returns {{ nodes: object[], edges: object[], meta: object }}
  */
-function buildCurriculumDAG({ root, bookId, title, chunks = [], snakes = [] }) {
+function buildCurriculumDAG({ root, bookId, title, chunks = [], snakes = [], traceId = '' }) {
   const nodes = [];
   const edges = [];
 
@@ -208,6 +208,7 @@ function buildCurriculumDAG({ root, bookId, title, chunks = [], snakes = [] }) {
     op: 'curriculum.build',
     bookId,
     status: 'ok',
+    traceId,
     extra: { nodes_count: nodes.length, edges_count: edges.length, edge_types: edgeTypeCounts, dag_path: path.relative(root, dagPath) }
   });
 

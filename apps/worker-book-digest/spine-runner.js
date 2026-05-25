@@ -172,6 +172,7 @@ function buildSnakes(chunks, terms) {
  * 加载 LLM 配置（从 providers.local.json）。
  */
 function loadLLMConfig(root) {
+  if (process.env.BOOK_DIGEST_DISABLE_LLM === '1' || process.env.BOOK_DIGEST_DISABLE_LLM === 'true') return null;
   const configPath = path.join(root, 'config', 'providers.local.json');
   if (!fs.existsSync(configPath)) return null;
   try {
@@ -277,7 +278,7 @@ const FEYNMAN_SYSTEM_PROMPT = `你是一位顶级知识拆解专家，精通费�
 /**
  * 对单个 chunk 调用 LLM 做深度拆解。
  */
-async function digestChunkWithLLM(chunk, llmConfig, bookTitle) {
+async function digestChunkWithLLM(chunk, llmConfig, bookTitle, root = '', traceId = '') {
   const userPrompt = `## 书籍：${bookTitle || '未知'}
 ## 章节：${chunk.chapter} — ${chunk.title}
 
@@ -331,7 +332,7 @@ ${chunk.content.slice(0, 6000)}
       knowledge_connections: []
     };
   } catch (e) {
-    logger.log({ root: '', op: 'llm.digest_chunk', bookId: chunk.id, status: 'error', extra: { error: String(e.message || e).slice(0, 300) } });
+    logger.log({ root, op: 'llm.digest_chunk', bookId: chunk.id, status: 'error', traceId, extra: { error: String(e.message || e).slice(0, 300) } });
     // LLM 失败时回退到浅层模板
     return generateShallowSummary(chunk);
   }
@@ -410,7 +411,7 @@ async function processWithConcurrency(items, concurrency, processor) {
  * 从 chunks 生成 summaries（带 LLM 深度拆解 + 多路并行）。
  * 并发数默认为 6，可在 config 中通过 llm_concurrency 覆盖。
  */
-async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, concurrency = 6, onProgress = null) {
+async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, concurrency = 6, onProgress = null, traceId = '') {
   if (!llmConfig) {
     // 无 LLM 配置时，用浅层模板（可并行）
     const shallowResults = chunks.map((chunk, i) => ({
@@ -423,26 +424,26 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
   }
 
   const total = chunks.length;
-  logger.log({ root, op: 'llm.digest.start', bookId: bookTitle, status: 'ok', extra: { chunks_count: total, concurrency } });
+  logger.log({ root, op: 'llm.digest.start', bookId: bookTitle, status: 'ok', traceId, extra: { chunks_count: total, concurrency } });
 
   let doneCount = 0;
   const startTime = Date.now();
 
   const summaries = await processWithConcurrency(chunks, concurrency, async (chunk, i) => {
-    logger.log({ root, op: 'llm.digest_chunk.start', bookId: chunk.id, status: 'ok', extra: { chunk_index: i, total } });
+    logger.log({ root, op: 'llm.digest_chunk.start', bookId: chunk.id, status: 'ok', traceId, extra: { chunk_index: i, total } });
 
     // 重试最多 3 次（处理临时网络波动）
     let summary;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        summary = await digestChunkWithLLM(chunk, llmConfig, bookTitle);
+        summary = await digestChunkWithLLM(chunk, llmConfig, bookTitle, root, traceId);
         break;
       } catch (e) {
         if (attempt < 3) {
-          logger.log({ root, op: 'llm.digest_chunk.retry', bookId: chunk.id, status: 'warn', extra: { chunk_index: i, attempt, error: String(e.message || e).slice(0, 200) } });
+          logger.log({ root, op: 'llm.digest_chunk.retry', bookId: chunk.id, status: 'warn', traceId, extra: { chunk_index: i, attempt, error: String(e.message || e).slice(0, 200) } });
           await new Promise(resolve => setTimeout(resolve, 3000 * attempt)); // 递增退避
         } else {
-          logger.log({ root, op: 'llm.digest_chunk.failed', bookId: chunk.id, status: 'error', extra: { chunk_index: i, error: String(e.message || e).slice(0, 300) } });
+          logger.log({ root, op: 'llm.digest_chunk.failed', bookId: chunk.id, status: 'error', traceId, extra: { chunk_index: i, error: String(e.message || e).slice(0, 300) } });
           summary = generateShallowSummary(chunk);
         }
       }
@@ -451,7 +452,7 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
     doneCount++;
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
     const eta = doneCount > 0 ? ((elapsed / doneCount) * (total - doneCount)).toFixed(0) : '?';
-    logger.log({ root, op: 'llm.digest_chunk.done', bookId: chunk.id, status: 'ok', extra: { chunk_index: i, progress: `${doneCount}/${total}`, elapsed_sec: elapsed, eta_sec: eta } });
+    logger.log({ root, op: 'llm.digest_chunk.done', bookId: chunk.id, status: 'ok', traceId, extra: { chunk_index: i, progress: `${doneCount}/${total}`, elapsed_sec: elapsed, eta_sec: eta } });
 
     // 回调进度（供 server.js digestJobs 更新）
     if (onProgress) onProgress(doneCount, total);
@@ -468,7 +469,7 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
     };
   });
 
-  logger.log({ root, op: 'llm.digest.complete', bookId: bookTitle, status: 'ok', extra: { chunks_count: total, duration_sec: ((Date.now() - startTime) / 1000).toFixed(0) } });
+  logger.log({ root, op: 'llm.digest.complete', bookId: bookTitle, status: 'ok', traceId, extra: { chunks_count: total, duration_sec: ((Date.now() - startTime) / 1000).toFixed(0) } });
 
   return summaries;
 }
@@ -476,7 +477,7 @@ async function buildSummariesWithLLM(chunks, terms, llmConfig, bookTitle, root, 
 /**
  * 本地 SpineDigest：从文本生成 .sdpub 归档（带 LLM 深度拆解）。
  */
-async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {}, onProgress = null }) {
+async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {}, onProgress = null, traceId = '' }) {
   const ext = path.extname(inputPath).toLowerCase();
   const baseName = path.basename(inputPath, ext);
   const timeout = config.timeout_ms || 600000;
@@ -523,14 +524,14 @@ async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {},
   // 加载 LLM 配置
   const llmConfig = loadLLMConfig(root);
   if (llmConfig) {
-    logger.log({ root, op: 'spine.digest.llm', bookId: baseName, status: 'ok', extra: { model: llmConfig.model, baseUrl: llmConfig.baseUrl } });
+    logger.log({ root, op: 'spine.digest.llm', bookId: baseName, status: 'ok', traceId, extra: { model: llmConfig.model, baseUrl: llmConfig.baseUrl } });
   } else {
-    logger.log({ root, op: 'spine.digest.no_llm', bookId: baseName, status: 'warn', extra: { message: 'No LLM config found, using shallow templates' } });
+    logger.log({ root, op: 'spine.digest.no_llm', bookId: baseName, status: 'warn', traceId, extra: { message: 'No LLM config found, using shallow templates' } });
   }
 
   // 用 LLM 做深度拆解（多路并行，并发数从 config 或默认 6）
   const llmConcurrency = config.llm_concurrency || config.concurrency || 6;
-  const summaries = await buildSummariesWithLLM(chunks, terms, llmConfig, baseName, root, llmConcurrency, onProgress);
+  const summaries = await buildSummariesWithLLM(chunks, terms, llmConfig, baseName, root, llmConcurrency, onProgress, traceId);
 
   // 构建元数据
   const meta = {
@@ -540,6 +541,7 @@ async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {},
     total_paragraphs: paragraphs.length,
     extraction_mode: 'local_spinedigest',
     llm_mode: llmConfig ? llmConfig.model : 'shallow_template',
+    trace_id: traceId || '',
     generated_at: new Date().toISOString(),
     prompt: prompt || '',
     top_terms: terms.slice(0, 20)
@@ -573,6 +575,7 @@ async function runSpineDigest({ root, inputPath, outputDir, prompt, config = {},
     op: 'spine.digest',
     bookId: baseName,
     status: 'ok',
+    traceId,
     extra: {
       durationMs,
       chunks_count: chunks.length,

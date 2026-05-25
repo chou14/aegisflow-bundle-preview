@@ -25,9 +25,10 @@ function yamlString(value) {
  * @param {string} options.title
  * @param {object[]} options.chunks
  * @param {object[]} options.summaries
+ * @param {string} [options.traceId] - 本次拆解链路标识
  * @returns {{ cards: object[], count: number }}
  */
-function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) {
+function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [], traceId = '' }) {
   const feynmanDir = path.join(root, 'knowledge', 'daily-reading', 'feynman');
   fs.mkdirSync(feynmanDir, { recursive: true });
 
@@ -219,6 +220,7 @@ function fillFeynmanCards({ root, bookId, title, chunks = [], summaries = [] }) 
     op: 'feynman.fill',
     bookId,
     status: 'ok',
+    traceId,
     extra: { cards_count: cards.length }
   });
 

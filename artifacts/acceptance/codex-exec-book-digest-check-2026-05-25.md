@@ -1,0 +1,17 @@
+**Findings**
+
+PASS 1. Trace propagation is present across the Book Digest server and worker path. Chunk upload diagnostics include `traceId`, `/start` stores it on the job, progress/completion logs reuse it, worker logger writes it, runner LLM logs include it, and `.sdpub` `meta.json` stores `trace_id`. Key refs: [server.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/server.js:3778), [server.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/server.js:3882), [apps/worker-book-digest/index.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/apps/worker-book-digest/index.js:75), [apps/worker-book-digest/spine-runner.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/apps/worker-book-digest/spine-runner.js:427), [apps/worker-book-digest/spine-runner.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/apps/worker-book-digest/spine-runner.js:537).
+
+PASS 2. `scripts/acceptance/verify_book_digest.sh` now checks `/api/book-digest/result/:id` artifact paths, dereferences `/api/book-digest/artifact` for upload/text/sdpub/mermaid/curriculum/feynman classes, and asserts chunk upload `traceId` in responses. Refs: [verify_book_digest.sh](/Users/easonchan/Desktop/aegisflow-bundle-preview/scripts/acceptance/verify_book_digest.sh:130), [verify_book_digest.sh](/Users/easonchan/Desktop/aegisflow-bundle-preview/scripts/acceptance/verify_book_digest.sh:176), [verify_book_digest.sh](/Users/easonchan/Desktop/aegisflow-bundle-preview/scripts/acceptance/verify_book_digest.sh:205).
+
+PASS 3. Personal OS Book Digest artifact viewing is routed through `/api/book-digest/artifact`, including markdown under `knowledge/daily-reading/books` and feynman cards. Daily-reading card preview remains for daily cards and ingest results, while Book Digest buttons use `showBookArtifact`. Refs: [public/personal-os.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/public/personal-os.js:382), [public/personal-os.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/public/personal-os.js:657), [public/personal-os.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/public/personal-os.js:1828).
+
+PASS 4. Supported non-PDF extensions are preserved in both explicit chunk-complete combine and `/api/book-digest/start` auto-combine paths when a `fileName` is supplied. Refs: [server.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/server.js:55), [server.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/server.js:3632), [server.js](/Users/easonchan/Desktop/aegisflow-bundle-preview/server.js:3851).
+
+**Residual Risks**
+
+I did not run the full acceptance script because it starts a server and writes/removes runtime and knowledge artifacts, which conflicts with the read-only instruction. I ran syntax-only checks instead: `node --check` on changed JS files and `bash -n scripts/acceptance/verify_book_digest.sh`; all passed.
+
+Extension preservation in `/api/book-digest/start` depends on the caller passing `fileName` again; the chunk upload endpoint accepts `fileName` but does not persist it for later auto-combine. Current UI and acceptance script do pass it, but external clients could still fall back to `.pdf`.
+
+`/api/book-digest/artifact` itself does not write a trace diagnostic; traceable artifact reading is covered by `/api/book-digest/result/:id` `result.read`.

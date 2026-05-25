@@ -28,15 +28,17 @@ function logPath(root, date) {
  * @param {string} options.op - 操作名（如 preprocess、spine.digest）
  * @param {string} options.bookId - 书籍唯一标识
  * @param {string} options.status - ok | error | warn
+ * @param {string} [options.traceId] - 本次拆解链路标识
  * @param {object} [options.extra] - 额外关键字段
  */
-function log({ root, op, bookId, status, extra = {} }) {
+function log({ root, op, bookId, status, traceId = '', extra = {} }) {
   const entry = {
     at: nowIso(),
     module: 'book-digest',
     op,
     book_id: bookId,
     status,
+    ...(traceId ? { traceId } : {}),
     ...extra
   };
   const filePath = logPath(root);

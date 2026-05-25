@@ -117,7 +117,7 @@ function normalizeText(text) {
  * 提取优先级：pdfplumber → pdftotext → literal scan
  * 每一步都检测乱码，如果乱码则尝试下一步。
  */
-function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
+function preprocessPdf({ root, inputPath, outputDir, traceId = '', config = {} }) {
   const bookId = path.basename(inputPath, '.pdf');
   const timeout = config.timeout_ms || 300000;
 
@@ -133,14 +133,14 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
 
   // 优先级 2：如果 pdfplumber 失败或乱码，尝试 pdftotext
   if (text.length < 200 || isGarbled(text)) {
-    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'pdftotext' } });
+    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', traceId, extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'pdftotext' } });
     extraction = extractWithPdftotext(inputPath);
     text = normalizeText(extraction.text);
   }
 
   // 优先级 3：如果 pdftotext 也失败或乱码，尝试 literal scan
   if (text.length < 200 || isGarbled(text)) {
-    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'literal_scan' } });
+    logger.log({ root, op: 'preprocess.fallback', bookId, status: 'ok', traceId, extra: { from: extraction.mode, reason: text.length < 200 ? 'too_short' : 'garbled', to: 'literal_scan' } });
     extraction = extractWithLiteralScan(inputPath);
     text = normalizeText(extraction.text);
   }
@@ -157,6 +157,7 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
       op: 'preprocess',
       bookId,
       status: 'error',
+      traceId,
       extra: { from: 'pdf', to: 'text', durationMs: Date.now() - start, error: errorDetail.slice(0, 500) }
     });
 
@@ -175,6 +176,7 @@ function preprocessPdf({ root, inputPath, outputDir, config = {} }) {
     op: 'preprocess',
     bookId,
     status: 'ok',
+    traceId,
     extra: { from: 'pdf', to: 'text', durationMs, text_length: text.length, extraction_mode: extraction.mode, output_path: path.relative(root, textPath) }
   });
 

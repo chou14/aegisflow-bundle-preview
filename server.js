@@ -52,6 +52,7 @@ const DAILY_READING_CARD_DIRS = [
 ];
 const BOOK_UPLOAD_DIR = path.join(ROOT, 'runtime', 'book-digest', 'uploads');
 const BOOK_DIGEST_DIR = path.join(ROOT, 'runtime', 'book-digest');
+const BOOK_UPLOAD_EXTS = new Set(['.pdf', '.epub', '.txt', '.md']);
 // 后台拆解任务追踪器：bookId → { status, startTime, progress, error }
 const digestJobs = new Map();
 const BUNDLE_MODE = process.env.AEGISFLOW_BUNDLE_MODE === '1';
@@ -3630,10 +3631,13 @@ function uploadedChunkIndexes(uploadId) {
 
 function combineBookUpload({ uploadId, fileName, totalChunks }) {
   const cleanUploadId = safeUploadId(uploadId);
-  const cleanName = safeName(fileName || `${cleanUploadId}.pdf`).replace(/\.pdf$/i, '') || cleanUploadId;
+  const cleanFileName = safeName(fileName || `${cleanUploadId}.pdf`) || `${cleanUploadId}.pdf`;
+  const requestedExt = path.extname(cleanFileName).toLowerCase();
+  const ext = BOOK_UPLOAD_EXTS.has(requestedExt) ? requestedExt : '.pdf';
+  const cleanName = path.basename(cleanFileName, requestedExt) || cleanUploadId;
   const targetDir = path.join(BOOK_UPLOAD_DIR, cleanUploadId);
   const chunkDir = path.join(targetDir, 'chunks');
-  const targetPath = path.join(targetDir, `${cleanName}.pdf`);
+  const targetPath = path.join(targetDir, `${cleanName}${ext}`);
   fs.mkdirSync(targetDir, { recursive: true });
   const buffers = [];
   for (let index = 0; index < totalChunks; index += 1) {
@@ -3644,6 +3648,120 @@ function combineBookUpload({ uploadId, fileName, totalChunks }) {
   fs.writeFileSync(targetPath, Buffer.concat(buffers));
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
   return { uploadId: cleanUploadId, filePath: targetPath, relativePath: path.relative(ROOT, targetPath).replace(/\\/g, '/'), sha256 };
+}
+
+function relativeFromRoot(targetPath) {
+  if (!targetPath) return null;
+  const absolutePath = path.isAbsolute(targetPath) ? targetPath : path.join(ROOT, targetPath);
+  return path.relative(ROOT, absolutePath).replace(/\\/g, '/');
+}
+
+function latestMatchingFile(dir, predicate) {
+  if (!fs.existsSync(dir)) return null;
+  return fs.readdirSync(dir)
+    .filter(predicate)
+    .map((name) => {
+      const absolutePath = path.join(dir, name);
+      return { name, absolutePath, mtimeMs: fs.statSync(absolutePath).mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0] || null;
+}
+
+function mainBookBasename(uploadId) {
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
+  if (!fs.existsSync(uploadDir)) return null;
+  const files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
+  const mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
+  return mainFile ? path.basename(mainFile, path.extname(mainFile)) : null;
+}
+
+function buildBookDigestArtifacts(bookId, status = {}, result = null) {
+  const uploadDir = path.join(BOOK_UPLOAD_DIR, bookId);
+  const textsDir = path.join(BOOK_DIGEST_DIR, 'texts');
+  const bookDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
+  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
+  const basename = mainBookBasename(bookId);
+  const matchesBook = (name) => name.includes(bookId) || (basename && name.startsWith(basename));
+
+  const textFile = latestMatchingFile(textsDir, (name) => matchesBook(name) && /\.(txt|md)$/i.test(name));
+  const sdpubFile = latestMatchingFile(textsDir, (name) => matchesBook(name) && name.endsWith('.sdpub'));
+  const mermaidFile = latestMatchingFile(bookDir, (name) => name.includes(bookId) && name.endsWith('-mermaid.md'));
+  const dagFile = latestMatchingFile(bookDir, (name) => name.includes(bookId) && name.endsWith('-curriculum-dag.json'));
+  const scannedFeynmanCards = fs.existsSync(feynmanDir)
+    ? fs.readdirSync(feynmanDir)
+      .filter((name) => name.includes(bookId) && name.endsWith('.md'))
+      .map((name) => relativeFromRoot(path.join(feynmanDir, name)))
+    : [];
+
+  const existing = result?.artifacts || {};
+  return {
+    upload: existing.upload || (fs.existsSync(uploadDir) ? relativeFromRoot(uploadDir) : null),
+    text: existing.text || status.textPath || (textFile ? relativeFromRoot(textFile.absolutePath) : null),
+    sdpub: existing.sdpub || status.sdpubPath || (sdpubFile ? relativeFromRoot(sdpubFile.absolutePath) : null),
+    mermaid: existing.mermaid || result?.mermaid?.bundlePath || (mermaidFile ? relativeFromRoot(mermaidFile.absolutePath) : null),
+    curriculumDag: existing.curriculumDag || result?.curriculum?.dagPath || (dagFile ? relativeFromRoot(dagFile.absolutePath) : null),
+    feynmanCards: existing.feynmanCards || result?.feynman?.cardPaths || scannedFeynmanCards
+  };
+}
+
+function bookDigestResultPayload(bookId, status = {}, result = null) {
+  const artifacts = buildBookDigestArtifacts(bookId, status, result);
+  return {
+    ok: true,
+    bookId,
+    traceId: result?.traceId || status.traceId || null,
+    status: 'digested',
+    chunks_count: result?.chunks_count || null,
+    snakes_count: result?.snakes_count || null,
+    artifacts,
+    mermaid_bundle: artifacts.mermaid || null,
+    curriculum_dag: artifacts.curriculumDag || null,
+    feynman_cards: artifacts.feynmanCards || [],
+    sdpub_path: artifacts.sdpub || null,
+    text_path: artifacts.text || null
+  };
+}
+
+function recordBookDigestProgress(uploadId, info) {
+  const currentJob = digestJobs.get(uploadId);
+  if (!currentJob || currentJob.status !== 'processing') return;
+  const progress = `${info.done}/${info.total}`;
+  const elapsedSec = ((Date.now() - currentJob.startTime) / 1000).toFixed(0);
+  const shouldLog = currentJob.phase !== info.phase || Number(info.done) === Number(info.total);
+  const nextJob = {
+    ...currentJob,
+    progress,
+    phase: info.phase,
+    message: info.message,
+    lastProgressAt: nowIso()
+  };
+  digestJobs.set(uploadId, nextJob);
+  if (shouldLog) {
+    writePersonalOsDiagnostic('book.digest', 'phase', {
+      uploadId,
+      traceId: currentJob.traceId,
+      phase: info.phase,
+      progress,
+      message: info.message,
+      elapsedSec
+    });
+  }
+}
+
+function resolveBookDigestArtifactPath(inputPath) {
+  const rawPath = String(inputPath || '').trim();
+  if (!rawPath) throw new Error('artifact path is required');
+  const absolutePath = path.resolve(ROOT, rawPath);
+  const allowedRoots = [
+    BOOK_UPLOAD_DIR,
+    path.join(BOOK_DIGEST_DIR, 'texts'),
+    path.join(ROOT, 'knowledge', 'daily-reading', 'books'),
+    path.join(ROOT, 'knowledge', 'daily-reading', 'feynman')
+  ].map((item) => path.resolve(item));
+  const allowed = allowedRoots.some((root) => absolutePath === root || absolutePath.startsWith(`${root}${path.sep}`));
+  if (!allowed) throw new Error('artifact path is outside book digest roots');
+  if (!fs.existsSync(absolutePath)) throw new Error('artifact not found');
+  return { absolutePath, relativePath: relativeFromRoot(absolutePath) };
 }
 
 app.get('/api/personal-os/books/upload/status', (req, res) => {
@@ -3657,17 +3775,18 @@ app.post('/api/personal-os/books/upload/chunk', upload.single('chunk'), (req, re
   const uploadId = safeUploadId(req.body?.uploadId);
   const index = Number(req.body?.index);
   const totalChunks = Math.max(1, Math.min(20000, Number(req.body?.totalChunks || 1)));
+  const traceId = normalizeClientTraceId(req.body?.clientTraceId || req.body?.traceId || `book-${uploadId}`);
   if (!req.file || !Number.isInteger(index) || index < 0 || index >= totalChunks) {
-    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'chunk.rejected', requestDiagnostics(req, { uploadId, index, totalChunks }));
-    res.status(400).json({ error: 'invalid chunk upload', diagnosticId });
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'chunk.rejected', requestDiagnostics(req, { uploadId, traceId, index, totalChunks }));
+    res.status(400).json({ error: 'invalid chunk upload', diagnosticId, traceId });
     return;
   }
   const dir = uploadChunkDir(uploadId);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${index}.part`), req.file.buffer);
   const received = uploadedChunkIndexes(uploadId);
-  writePersonalOsDiagnostic('book.digest', 'chunk.received', { uploadId, index, totalChunks, received: received.length });
-  res.json({ ok: true, uploadId, index, totalChunks, received, complete: received.length >= totalChunks });
+  writePersonalOsDiagnostic('book.digest', 'chunk.received', { uploadId, traceId, index, totalChunks, received: received.length });
+  res.json({ ok: true, uploadId, traceId, index, totalChunks, received, complete: received.length >= totalChunks });
 });
 
 app.post('/api/personal-os/books/upload/complete', (req, res) => {
@@ -3708,6 +3827,7 @@ app.post('/api/book-digest/start', (req, res) => {
   const title = String(req.body?.title || uploadId).trim();
   const promptOverride = req.body?.promptOverride || null;
   const learningGoal = req.body?.learningGoal || '';
+  const traceId = normalizeClientTraceId(req.body?.clientTraceId || req.body?.traceId || `book-${uploadId}`);
 
   // 参数校验
   const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
@@ -3729,11 +3849,14 @@ app.post('/api/book-digest/start', (req, res) => {
         .sort((a, b) => a - b);
       if (chunkIndexes.length > 0) {
         const fileName = String(req.body?.fileName || `${uploadId}.pdf`).trim();
-        const cleanName = safeName(fileName).replace(/\.pdf$/i, '') || uploadId;
-        const targetPath = path.join(uploadDir, `${cleanName}.pdf`);
+        const cleanFileName = safeName(fileName) || `${uploadId}.pdf`;
+        const requestedExt = path.extname(cleanFileName).toLowerCase();
+        const ext = BOOK_UPLOAD_EXTS.has(requestedExt) ? requestedExt : '.pdf';
+        const cleanName = path.basename(cleanFileName, requestedExt) || uploadId;
+        const targetPath = path.join(uploadDir, `${cleanName}${ext}`);
         const buffers = chunkIndexes.map((idx) => fs.readFileSync(path.join(chunkDir, `${idx}.part`)));
         fs.writeFileSync(targetPath, Buffer.concat(buffers));
-        writePersonalOsDiagnostic('book.digest', 'chunks.auto_combined', { uploadId, chunks: chunkIndexes.length, target: path.relative(ROOT, targetPath) });
+        writePersonalOsDiagnostic('book.digest', 'chunks.auto_combined', { uploadId, traceId, chunks: chunkIndexes.length, target: path.relative(ROOT, targetPath) });
         // 重新扫描
         files = fs.readdirSync(uploadDir).filter((f) => !f.startsWith('.') && !f.includes('chunks'));
         mainFile = files.find((f) => /\.(pdf|epub|txt|md)$/i.test(f));
@@ -3750,16 +3873,24 @@ app.post('/api/book-digest/start', (req, res) => {
   if (digestJobs.has(uploadId)) {
     const job = digestJobs.get(uploadId);
     if (job.status === 'processing') {
-      res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+      res.json({ ok: true, bookId: uploadId, traceId: job.traceId || traceId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
       return;
     }
   }
 
   // 立即返回 "processing"，后台执行拆解（不阻塞 HTTP 响应）
-  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '拆解任务已启动', bookId: uploadId, title };
+  const requestDiagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.requested', {
+    uploadId,
+    traceId,
+    title,
+    fileName: mainFile,
+    learningGoal,
+    pipeline: 'spinedigest'
+  });
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '拆解任务已启动', bookId: uploadId, title, traceId, diagnosticId: requestDiagnosticId };
   digestJobs.set(uploadId, job);
 
-  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+  res.json({ ok: true, bookId: uploadId, traceId, diagnosticId: requestDiagnosticId, status: 'processing', message: '拆解任务已启动，请通过 /api/book-digest/progress/:id 查询进度' });
 
   // 后台异步执行（不 await，不阻塞）
   const filePath = path.join(uploadDir, mainFile);
@@ -3770,18 +3901,15 @@ app.post('/api/book-digest/start', (req, res) => {
     bookId: uploadId,
     promptOverride,
     learningGoal,
-    onProgress: (info) => {
-      const currentJob = digestJobs.get(uploadId);
-      if (!currentJob || currentJob.status !== 'processing') return;
-      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
-    }
+    traceId,
+    onProgress: (info) => recordBookDigestProgress(uploadId, info)
   }).then((result) => {
-    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count });
-    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    writePersonalOsDiagnostic('book.digest', 'digest.complete', { uploadId, traceId, title, chunks_count: result.chunks_count, snakes_count: result.snakes_count, artifacts: result.artifacts });
+    digestJobs.set(uploadId, { ...job, status: 'completed', phase: 'complete', message: '拆解完成', progress: `${result.chunks_count}/${result.chunks_count}`, result });
     // 10 分钟后清理
     setTimeout(() => digestJobs.delete(uploadId), 600000);
   }).catch((error) => {
-    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, title }, error);
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 'digest.failed', { uploadId, traceId, title, phase: digestJobs.get(uploadId)?.phase || 'unknown' }, error);
     digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
     // 10 分钟后清理
     setTimeout(() => digestJobs.delete(uploadId), 600000);
@@ -3793,11 +3921,23 @@ app.get('/api/book-digest/status/:id', (req, res) => {
   // 优先检查后台任务
   if (digestJobs.has(bookId)) {
     const job = digestJobs.get(bookId);
-    res.json({ ok: true, bookId, status: job.status, progress: job.progress, error: job.error, startTime: job.startTime });
+    res.json({
+      ok: true,
+      bookId,
+      traceId: job.traceId || null,
+      status: job.status === 'completed' ? 'digested' : job.status,
+      progress: job.progress,
+      phase: job.phase || null,
+      message: job.message || null,
+      error: job.error,
+      diagnosticId: job.diagnosticId || null,
+      startTime: job.startTime,
+      artifacts: job.result ? buildBookDigestArtifacts(bookId, {}, job.result) : null
+    });
     return;
   }
   const status = bookDigestWorker.getStatus(ROOT, bookId);
-  res.json({ ok: true, ...status });
+  res.json({ ok: true, ...status, artifacts: status.status === 'digested' ? buildBookDigestArtifacts(bookId, status) : null });
 });
 
 app.get('/api/book-digest/progress/:id', (req, res) => {
@@ -3805,7 +3945,15 @@ app.get('/api/book-digest/progress/:id', (req, res) => {
   if (!digestJobs.has(bookId)) {
     // 任务不在运行中，检查最终状态
     const status = bookDigestWorker.getStatus(ROOT, bookId);
-    res.json({ ok: true, bookId, ...status, message: status.status === 'digested' ? '拆解已完成' : '无运行中的任务' });
+    res.json({
+      ok: true,
+      bookId,
+      ...status,
+      phase: status.status === 'digested' ? 'complete' : null,
+      progress: status.status === 'digested' ? '1/1' : null,
+      message: status.status === 'digested' ? '拆解已完成' : '无运行中的任务',
+      artifacts: status.status === 'digested' ? buildBookDigestArtifacts(bookId, status) : null
+    });
     return;
   }
   const job = digestJobs.get(bookId);
@@ -3816,9 +3964,12 @@ app.get('/api/book-digest/progress/:id', (req, res) => {
     progress: job.progress,
     phase: job.phase || null,
     message: job.message || null,
+    traceId: job.traceId || null,
+    diagnosticId: job.diagnosticId || null,
     startTime: job.startTime,
     elapsedSec: ((Date.now() - job.startTime) / 1000).toFixed(0),
-    error: job.error || null
+    error: job.error || null,
+    artifacts: job.result ? buildBookDigestArtifacts(bookId, {}, job.result) : null
   });
 });
 
@@ -3828,11 +3979,11 @@ app.get('/api/book-digest/result/:id', (req, res) => {
   if (digestJobs.has(bookId)) {
     const job = digestJobs.get(bookId);
     if (job.status === 'processing') {
-      res.json({ ok: true, bookId, status: 'processing', progress: job.progress, message: 'LLM 深度拆解进行中...' });
+      res.json({ ok: true, bookId, traceId: job.traceId || null, status: 'processing', progress: job.progress, phase: job.phase || null, message: job.message || 'LLM 深度拆解进行中...' });
       return;
     }
     if (job.status === 'failed') {
-      res.json({ ok: false, bookId, status: 'failed', error: job.error, diagnosticId: job.diagnosticId });
+      res.json({ ok: false, bookId, traceId: job.traceId || null, status: 'failed', error: job.error, diagnosticId: job.diagnosticId });
       return;
     }
   }
@@ -3841,28 +3992,31 @@ app.get('/api/book-digest/result/:id', (req, res) => {
     res.json({ ok: true, bookId, status: status.status, message: status.message || '书籍尚未完成拆解' });
     return;
   }
-  // 读取 mermaid bundle
-  const bookDir = path.join(ROOT, 'knowledge', 'daily-reading', 'books');
-  let mermaidFiles = [];
-  let dagFiles = [];
-  if (fs.existsSync(bookDir)) {
-    mermaidFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-mermaid.md'));
-    dagFiles = fs.readdirSync(bookDir).filter((f) => f.includes(bookId) && f.endsWith('-curriculum-dag.json'));
+  const jobResult = digestJobs.get(bookId)?.result || null;
+  const payload = bookDigestResultPayload(bookId, status, jobResult);
+  writePersonalOsDiagnostic('book.digest', 'result.read', { bookId, traceId: payload.traceId, artifacts: payload.artifacts });
+  res.json(payload);
+});
+
+app.get('/api/book-digest/artifact', (req, res) => {
+  try {
+    const { absolutePath, relativePath } = resolveBookDigestArtifactPath(req.query.path);
+    const stat = fs.statSync(absolutePath);
+    const ext = path.extname(absolutePath).toLowerCase();
+    const textLike = ['.md', '.json', '.txt'].includes(ext);
+    const content = textLike && stat.size <= 300000 ? fs.readFileSync(absolutePath, 'utf8') : '';
+    res.json({
+      ok: true,
+      path: relativePath,
+      type: ext.replace(/^\./, '') || 'file',
+      size: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+      content,
+      truncated: textLike && stat.size > 300000
+    });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: String(error.message || error) });
   }
-  const feynmanDir = path.join(ROOT, 'knowledge', 'daily-reading', 'feynman');
-  let feynmanCards = [];
-  if (fs.existsSync(feynmanDir)) {
-    feynmanCards = fs.readdirSync(feynmanDir).filter((f) => f.includes(bookId) && f.endsWith('.md'));
-  }
-  res.json({
-    ok: true,
-    bookId,
-    status: 'digested',
-    mermaid_bundle: mermaidFiles[0] || null,
-    curriculum_dag: dagFiles[0] || null,
-    feynman_cards: feynmanCards,
-    sdpub_path: status.sdpubPath || null
-  });
 });
 
 app.get('/api/book-digest/list', (_req, res) => {
@@ -3874,6 +4028,7 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
   const uploadId = safeUploadId(req.params.id);
   const promptOverride = req.body?.promptOverride || null;
   const title = req.body?.title || uploadId;
+  const traceId = normalizeClientTraceId(req.body?.clientTraceId || req.body?.traceId || `book-${uploadId}-redigest`);
 
   const uploadDir = path.join(BOOK_UPLOAD_DIR, uploadId);
   if (!fs.existsSync(uploadDir)) {
@@ -3890,7 +4045,7 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
   // 如果已有任务在运行，返回当前状态
   if (digestJobs.has(uploadId) && digestJobs.get(uploadId).status === 'processing') {
     const job = digestJobs.get(uploadId);
-    res.json({ ok: true, bookId: uploadId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
+    res.json({ ok: true, bookId: uploadId, traceId: job.traceId || traceId, status: 'processing', message: '拆解任务已在运行中', progress: job.progress });
     return;
   }
 
@@ -3907,9 +4062,16 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
   }
 
   // 后台执行
-  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '重新拆解已启动', bookId: uploadId, title };
+  const requestDiagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.requested', {
+    uploadId,
+    traceId,
+    title,
+    fileName: mainFile,
+    learningGoal: req.body?.learningGoal || ''
+  });
+  const job = { status: 'processing', startTime: Date.now(), progress: '0/0', phase: 'initializing', message: '重新拆解已启动', bookId: uploadId, title, traceId, diagnosticId: requestDiagnosticId };
   digestJobs.set(uploadId, job);
-  res.json({ ok: true, bookId: uploadId, status: 'processing', message: '重新拆解已启动，请通过 /api/book-digest/progress/:id 查询进度' });
+  res.json({ ok: true, bookId: uploadId, traceId, diagnosticId: requestDiagnosticId, status: 'processing', message: '重新拆解已启动，请通过 /api/book-digest/progress/:id 查询进度' });
 
   const filePath = path.join(uploadDir, mainFile);
   bookDigestWorker.digestBook({
@@ -3919,17 +4081,14 @@ app.post('/api/book-digest/re-digest/:id', (req, res) => {
     bookId: uploadId,
     promptOverride,
     learningGoal: req.body?.learningGoal || '',
-    onProgress: (info) => {
-      const currentJob = digestJobs.get(uploadId);
-      if (!currentJob || currentJob.status !== 'processing') return;
-      digestJobs.set(uploadId, { ...currentJob, progress: `${info.done}/${info.total}`, phase: info.phase, message: info.message });
-    }
+    traceId,
+    onProgress: (info) => recordBookDigestProgress(uploadId, info)
   }).then((result) => {
-    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, chunks_count: result.chunks_count });
-    digestJobs.set(uploadId, { ...job, status: 'completed', progress: `${result.chunks_count}/${result.chunks_count}`, result });
+    writePersonalOsDiagnostic('book.digest', 're-digest.complete', { uploadId, traceId, chunks_count: result.chunks_count, artifacts: result.artifacts });
+    digestJobs.set(uploadId, { ...job, status: 'completed', phase: 'complete', message: '拆解完成', progress: `${result.chunks_count}/${result.chunks_count}`, result });
     setTimeout(() => digestJobs.delete(uploadId), 600000);
   }).catch((error) => {
-    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId }, error);
+    const diagnosticId = writePersonalOsDiagnostic('book.digest', 're-digest.failed', { uploadId, traceId, phase: digestJobs.get(uploadId)?.phase || 'unknown' }, error);
     digestJobs.set(uploadId, { ...job, status: 'failed', error: String(error.message || error), diagnosticId });
     setTimeout(() => digestJobs.delete(uploadId), 600000);
   });
@@ -5531,7 +5690,8 @@ function collectIngestTrace(clientTraceId, limit = 160) {
     const date = new Date(`${dateKey}T00:00:00.000Z`);
     candidates.push(
       path.relative(ROOT, diagnosticLogPath(date)).replace(/\\/g, '/'),
-      path.relative(ROOT, ingestLogPath(date)).replace(/\\/g, '/')
+      path.relative(ROOT, ingestLogPath(date)).replace(/\\/g, '/'),
+      path.relative(ROOT, bookDigestLogPath(date)).replace(/\\/g, '/')
     );
   }
   const seen = new Set();
@@ -5658,7 +5818,7 @@ function collectPersonalOsDiagnostics(limit = 40) {
   const diagnosticsRel = path.relative(ROOT, diagnosticLogPath()).replace(/\\/g, '/');
   const entries = readJsonlTail(diagnosticsRel, limit);
   const recentErrors = entries.filter((entry) => /error|fail|timeout/i.test(entry.event || '') || entry.error).slice(-12).reverse();
-  const latestIngest = [...entries].reverse().find((entry) => entry.scope === 'ingest-api' || entry.details?.label === 'ingest') || null;
+  const latestIngest = [...entries].reverse().find((entry) => entry.scope === 'ingest-api' || entry.scope === 'book.digest' || entry.details?.label === 'ingest') || null;
   const docs = listFilesLimited('docs', { maxFiles: 80, maxDepth: 5, extensions: ['.md'] });
   const projectFiles = [
     ...listFilesLimited('public', { maxFiles: 24, maxDepth: 3, extensions: ['.html', '.js', '.css'] }),
