@@ -12,7 +12,12 @@ __pycache__/
 node_modules/
 logs/
 data/
-knowledge/
+knowledge/*
+!knowledge/index/
+!knowledge/index/.gitkeep
+!knowledge/engineering-components/
+!knowledge/engineering-components/**/
+!knowledge/engineering-components/**/README.md
 exports/
 *.log
 
@@ -21,6 +26,7 @@ sandboxes/workspaces/*
 !sandboxes/workspaces/.gitkeep
 services/quartz/dist/
 runtime/codex/
+runtime/multica-bridge/
 runtime/feishu-dryrun/*.json
 public-site/dist/
 public-site/sync-manifest.json

@@ -1,0 +1,48 @@
+name: multica_bridge_policy
+version: 1
+purpose: "AegisFlow <-> Multica collaboration guardrails"
+
+ownership:
+  multica:
+    owns:
+      - agent_execution
+      - issue_assignment
+      - runtime_progress
+  aegisflow:
+    owns:
+      - knowledge_base
+      - acceptance_artifacts
+      - business_entry
+      - publish_gate
+
+phases:
+  p0_side_by_side:
+    enabled: true
+    rule: "Run AegisFlow and Multica side by side; do not require direct API coupling for local acceptance."
+  p1_issue_bridge:
+    enabled: true
+    entrypoints:
+      - scripts/multica-bridge/create-issue.js
+      - /api/personal-os/multica/bridge/issues
+  p2_completion_writeback:
+    enabled: true
+    allowed_writeback_roots:
+      - artifacts/acceptance
+      - runtime/multica-bridge
+      - knowledge/team-learning
+  p3_controlled_publish:
+    publish_requires_human_approval: true
+    no_direct_main_push: true
+    no_production_deploy_by_agent: true
+    no_sandbox_bypass: true
+
+deny:
+  - push_to_main
+  - production_deploy_without_human_approval
+  - public_publish_without_human_approval
+  - sandbox_bypass
+
+audit:
+  trace_id_required: true
+  completion_report_required: true
+  dashboard_state_required: true

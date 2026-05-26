@@ -192,6 +192,15 @@ This matrix separates deterministic MVP checks from planned external service che
 | O4 | 飞书报告 | `bash scripts/acceptance/verify_codex_autopilot_feishu.sh` | step/progress/pause/failure dry-run 卡片写入 `runtime/feishu-dryrun` |
 | O5 | Sandbox 边界 | `bash scripts/acceptance/verify_codex_autopilot_sandbox.sh` | 默认 `workspace_write`，禁止敏感路径，不自动 push main |
 
+## O2. AegisFlow + Multica 协同 Bridge
+
+| 编号 | 验收项 | 命令 | 通过标准 |
+|---|---|---|---|
+| O2.1 | P0 并排部署契约 | `bash scripts/acceptance/verify_multica_bridge.sh` | `/api/personal-os/multica/bridge/status` 返回 P0-P3 状态，标明 Multica 管 agent execution、AegisFlow 管 knowledge/acceptance/business entry |
+| O2.2 | P1 Issue handoff | 同上 | `scripts/multica-bridge/create-issue.js` dry-run 生成可追溯 `runtime/multica-bridge/issues/*.json`，命令为 `multica issue create` 且携带验收命令 |
+| O2.3 | P2 Completion writeback | 同上 | `POST /api/personal-os/multica/bridge/completion` 写入 `runtime/multica-bridge/completions/*.json` 和 `artifacts/acceptance/multica-bridge-*.md`，dashboard 暴露 `multicaBridge` |
+| O2.4 | P3 受控发布 | 同上 | `policies/multica_bridge_policy.yaml` 禁止 agent 直接 push main、生产 deploy、绕过 sandbox，公开发布必须人工批准 |
+
 ## P. Book Digest SpineDigest Pipeline
 
 || 编号 | 验收项 | 命令 | 通过标准 |

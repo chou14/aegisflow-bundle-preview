@@ -1,0 +1,9 @@
+{
+  "multicaRepoPath": "../multica",
+  "personalOsRepoPath": "../aegisflow-personal-os-engineering",
+  "multicaBin": "../multica/server/bin/multica",
+  "multicaServerUrl": "http://127.0.0.1:8080",
+  "multicaAppUrl": "http://127.0.0.1:3000",
+  "dryRunDefault": true,
+  "defaultPriority": "medium"
+}

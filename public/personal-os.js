@@ -37,6 +37,7 @@ function routeName() {
   if (route.includes('/botops/errors')) return 'botops-errors';
   if (route.includes('/botops/channels')) return 'botops-channels';
   if (route.includes('/botops')) return 'botops';
+  if (route.includes('/multica')) return 'multica';
   if (route.includes('/support-agent')) return 'support-agent';
   if (route.includes('/visualization')) return 'visualization';
   return 'overview';
@@ -793,6 +794,22 @@ function renderBotOps(botops) {
   }
 }
 
+function renderMulticaBridge(multica) {
+  const container = posQs('multica-status');
+  if (!container) return;
+  const counts = multica?.counts || {};
+  const guardrails = multica?.guardrails || {};
+  const latest = multica?.latestCompletions || [];
+  const issue = multica?.latestIssues?.[0];
+  container.innerHTML = [
+    `<div class="mini-row"><span>Issue Handoffs</span><strong>${counts.issued || 0}</strong></div>`,
+    `<div class="mini-row"><span>Completion Reports</span><strong>${counts.completions || 0}</strong></div>`,
+    `<div class="mini-row"><span>Manual Publish Gate</span><strong>${yesNo(guardrails.publishRequiresHumanApproval)}</strong></div>`,
+    issue ? `<div class="field-hint">Latest issue: ${posEscape(issue.title || issue.traceId)}</div>` : '',
+    latest.length ? `<div class="field-hint">Latest writeback: ${posEscape(latest[0].issueId || latest[0].traceId)} · ${posEscape(latest[0].status || '')}</div>` : ''
+  ].filter(Boolean).join('');
+}
+
 async function renderBotOpsRoute(route) {
   if (!route.startsWith('botops')) return;
   try {
@@ -1216,7 +1233,7 @@ function toggleSupportDrawer() {
 }
 
 const ROUTE_PANEL_MAP = {
-  overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'botops-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
+  overview: ['daily-reading-panel', 'components-panel', 'feishu-panel', 'botops-panel', 'multica-panel', 'learning-panel', 'product-loop-panel', 'learning-roadmap-panel', 'feynman-panel', 'teamops-panel', 'scheduler-panel', 'knowledge-stats-panel', 'recent-kb-panel'],
   'daily-reading': ['daily-reading-panel', 'recent-kb-panel'],
   books: ['book-digest-panel', 'daily-reading-panel'],
   sources: ['sources-panel', 'botops-panel', 'botops-inbox-panel'],
@@ -1236,6 +1253,7 @@ const ROUTE_PANEL_MAP = {
   'botops-trends': ['botops-panel', 'botops-inbox-panel', 'botops-channels-panel'],
   'botops-errors': ['botops-panel', 'botops-errors-panel'],
   'botops-channels': ['botops-panel', 'botops-channels-panel'],
+  multica: ['multica-panel', 'botops-panel', 'teamops-panel', 'scheduler-panel'],
   'support-agent': ['daily-reading-panel', 'components-panel', 'feishu-panel', 'scheduler-panel'],
   visualization: ['visualization-panel', 'daily-reading-panel'],
   'daily-card': ['daily-reading-panel']
@@ -1272,6 +1290,7 @@ async function refreshDashboard() {
     renderCards(data.latest || []);
     renderFeishu(data.feishu || {});
     renderBotOps(data.botops || {});
+    renderMulticaBridge(data.multicaBridge || {});
     renderLearning(data.learning || {});
     renderProductLoop(data.productLoop || {});
     renderFeynman(data.feynman || {});

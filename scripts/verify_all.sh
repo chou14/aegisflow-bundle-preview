@@ -7,7 +7,7 @@ cd "$ROOT"
 
 PASS_STEPS=0
 FAIL_STEPS=0
-TOTAL_STEPS=56
+TOTAL_STEPS=57
 
 run_step() {
   local step_num="$1" label="$2"
@@ -144,67 +144,70 @@ run_step 34 "Codex Autopilot Feishu" bash scripts/acceptance/verify_codex_autopi
 run_step 35 "Codex Autopilot Sandbox" bash scripts/acceptance/verify_codex_autopilot_sandbox.sh
 
 # Step 36
-run_step 36 "VPS Deployment Files" bash scripts/acceptance/verify_vps_deploy_files.sh "$ROOT"
+run_step 36 "Multica Bridge" bash scripts/acceptance/verify_multica_bridge.sh
 
 # Step 37
-run_step 37 "Healthcheck API" bash scripts/acceptance/verify_healthcheck.sh
+run_step 37 "VPS Deployment Files" bash scripts/acceptance/verify_vps_deploy_files.sh "$ROOT"
 
 # Step 38
-run_step 38 "Memory Alignment Engine" bash scripts/acceptance/verify_memory_alignment.sh "$ROOT"
+run_step 38 "Healthcheck API" bash scripts/acceptance/verify_healthcheck.sh
 
 # Step 39
-run_step 39 "Knowledge Integration Engine" bash scripts/acceptance/verify_knowledge_integration.sh "$ROOT"
+run_step 39 "Memory Alignment Engine" bash scripts/acceptance/verify_memory_alignment.sh "$ROOT"
 
 # Step 40
-run_step 40 "Markdown Preview" bash scripts/acceptance/verify_markdown_preview.sh "$ROOT"
+run_step 40 "Knowledge Integration Engine" bash scripts/acceptance/verify_knowledge_integration.sh "$ROOT"
 
 # Step 41
-run_step 41 "Dark Mode" bash scripts/acceptance/verify_dark_mode.sh "$ROOT"
+run_step 41 "Markdown Preview" bash scripts/acceptance/verify_markdown_preview.sh "$ROOT"
 
 # Step 42
-run_step 42 "Founder Learning Structure" bash scripts/acceptance/verify_founder_learning_structure.sh "$ROOT"
+run_step 42 "Dark Mode" bash scripts/acceptance/verify_dark_mode.sh "$ROOT"
 
 # Step 43
-run_step 43 "Founder Learning Import" bash scripts/acceptance/verify_founder_learning_import.sh "$ROOT"
+run_step 43 "Founder Learning Structure" bash scripts/acceptance/verify_founder_learning_structure.sh "$ROOT"
 
 # Step 44
-run_step 44 "Founder Learning Roadmap" bash scripts/acceptance/verify_founder_learning_roadmap.sh "$ROOT"
+run_step 44 "Founder Learning Import" bash scripts/acceptance/verify_founder_learning_import.sh "$ROOT"
 
 # Step 45
-run_step 45 "Founder Learning Today" bash scripts/acceptance/verify_founder_learning_today.sh "$ROOT"
+run_step 45 "Founder Learning Roadmap" bash scripts/acceptance/verify_founder_learning_roadmap.sh "$ROOT"
 
 # Step 46
-run_step 46 "Founder Learning Privacy" bash scripts/acceptance/verify_founder_learning_privacy.sh "$ROOT"
+run_step 46 "Founder Learning Today" bash scripts/acceptance/verify_founder_learning_today.sh "$ROOT"
 
-# Step 47 — P0-2 环境变量模板
-run_step 47 "Env Template (P0-2)" bash scripts/acceptance/verify_env_example.sh "$ROOT"
+# Step 47
+run_step 47 "Founder Learning Privacy" bash scripts/acceptance/verify_founder_learning_privacy.sh "$ROOT"
 
-# Step 48 — P0-4 目录标准化
-run_step 48 "Directory Standard (P0-4)" bash scripts/acceptance/verify_directory_standard.sh "$ROOT"
+# Step 48 — P0-2 环境变量模板
+run_step 48 "Env Template (P0-2)" bash scripts/acceptance/verify_env_example.sh "$ROOT"
 
-# Step 49 — P0-7 知识库查询
-run_step 49 "KB Query API (P0-7)" bash scripts/acceptance/verify_kb_query.sh
+# Step 49 — P0-4 目录标准化
+run_step 49 "Directory Standard (P0-4)" bash scripts/acceptance/verify_directory_standard.sh "$ROOT"
 
-# Step 50 — P0-8 BotOps 命令路由
-run_step 50 "BotOps Command Router (P0-8)" bash scripts/acceptance/verify_botops_command_router.sh
+# Step 50 — P0-7 知识库查询
+run_step 50 "KB Query API (P0-7)" bash scripts/acceptance/verify_kb_query.sh
 
-# Step 51 — P0-8 飞书配置
-run_step 51 "Feishu Config (P0-8)" bash scripts/acceptance/verify_feishu_config.sh "$ROOT"
+# Step 51 — P0-8 BotOps 命令路由
+run_step 51 "BotOps Command Router (P0-8)" bash scripts/acceptance/verify_botops_command_router.sh
 
-# Step 52 — P0-9 微信 AstrBot
-run_step 52 "WeChat AstrBot Config (P0-9)" bash scripts/acceptance/verify_wechat_astrbot_config.sh "$ROOT"
+# Step 52 — P0-8 飞书配置
+run_step 52 "Feishu Config (P0-8)" bash scripts/acceptance/verify_feishu_config.sh "$ROOT"
 
-# Step 53 — P0-11 备份恢复
-run_step 53 "Backup Restore (P0-11)" bash scripts/acceptance/verify_backup_restore.sh "$ROOT"
+# Step 53 — P0-9 微信 AstrBot
+run_step 53 "WeChat AstrBot Config (P0-9)" bash scripts/acceptance/verify_wechat_astrbot_config.sh "$ROOT"
 
-# Step 54 — 全量 no-fallback
-run_step 54 "No-Fallback Global" bash scripts/acceptance/verify_no_fallback_global.sh "$ROOT"
+# Step 54 — P0-11 备份恢复
+run_step 54 "Backup Restore (P0-11)" bash scripts/acceptance/verify_backup_restore.sh "$ROOT"
 
-# Step 55 — PDF 书籍拆解
-run_step 55 "Book Digest" bash scripts/acceptance/verify_book_digest.sh
+# Step 55 — 全量 no-fallback
+run_step 55 "No-Fallback Global" bash scripts/acceptance/verify_no_fallback_global.sh "$ROOT"
 
-# Step 56 — Source Ingest
-run_step 56 "Source Ingest" bash scripts/acceptance/verify_source_ingest.sh
+# Step 56 — PDF 书籍拆解
+run_step 56 "Book Digest" bash scripts/acceptance/verify_book_digest.sh
+
+# Step 57 — Source Ingest
+run_step 57 "Source Ingest" bash scripts/acceptance/verify_source_ingest.sh
 
 echo ""
 echo "========================================"

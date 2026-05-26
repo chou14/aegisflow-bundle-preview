@@ -27,6 +27,7 @@ const sourceIngest = require('./packages/source-ingest');
 const bookDigestWorker = require('./apps/worker-book-digest');
 const appAnalyzer = require('./apps/worker-app-analyzer');
 const analyzerService = require('./apps/worker-app-analyzer/services/analyzer-service');
+const { MulticaBridge } = require('./packages/multica-bridge');
 
 const app = express();
 const server = http.createServer(app);
@@ -60,6 +61,7 @@ const productLoop = new ProductLoopEngine({ root: ROOT });
 const teamOps = new TeamOpsEngine({ root: ROOT });
 const learningRoadmap = new LearningRoadmapEngine({ root: ROOT });
 const feynmanPublishing = new FeynmanPublishingEngine({ root: ROOT });
+const multicaBridge = new MulticaBridge({ root: ROOT });
 visualizationWorker.init({ root: ROOT });
 const appAnalyzerWorker = appAnalyzer.init({ root: ROOT });
 const memoryAlignment = new MemoryAlignmentEngine({ root: ROOT });
@@ -4862,6 +4864,34 @@ app.get('/api/personal-os/botops/consensus', (req, res) => {
   });
 });
 
+app.get('/api/personal-os/multica/bridge/status', (_req, res) => {
+  res.json(multicaBridge.status());
+});
+
+app.post('/api/personal-os/multica/bridge/issues', (req, res) => {
+  try {
+    const result = multicaBridge.createIssue(req.body || {});
+    res.status(result.ok ? 202 : 502).json(result);
+  } catch (error) {
+    res.status(400).json({ ok: false, error: String(error.message || error) });
+  }
+});
+
+app.post('/api/personal-os/multica/bridge/completion', (req, res) => {
+  try {
+    res.json(multicaBridge.recordCompletion(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ ok: false, error: String(error.message || error) });
+  }
+});
+
+app.get('/api/personal-os/multica/bridge/completions', (_req, res) => {
+  res.json({
+    ok: true,
+    dashboard: multicaBridge.dashboard()
+  });
+});
+
 /* ---- Product Loop Engine ---- */
 
 app.post('/api/product-loop/state/manual', (req, res) => {
@@ -6029,7 +6059,8 @@ app.get('/api/personal-os/dashboard', (_req, res) => {
     deviceAdapters: listAdapters({ root: ROOT }),
     knowledgeBase: knowledgeStats,
     scheduler,
-    botops: botopsWorker.botStatus(ROOT)
+    botops: botopsWorker.botStatus(ROOT),
+    multicaBridge: multicaBridge.dashboard()
   });
 });
 

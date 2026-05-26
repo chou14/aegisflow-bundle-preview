@@ -26,6 +26,7 @@
     "verify:healthcheck": "bash scripts/acceptance/verify_healthcheck.sh",
     "verify:memory-alignment": "bash scripts/acceptance/verify_memory_alignment.sh",
     "verify:knowledge-integration": "bash scripts/acceptance/verify_knowledge_integration.sh",
+    "verify:multica-bridge": "bash scripts/acceptance/verify_multica_bridge.sh",
     "verify:markdown-preview": "bash scripts/acceptance/verify_markdown_preview.sh",
     "verify:dark-mode": "bash scripts/acceptance/verify_dark_mode.sh",
     "verify:founder-learning": "bash scripts/acceptance/verify_founder_learning_structure.sh && bash scripts/acceptance/verify_founder_learning_import.sh && bash scripts/acceptance/verify_founder_learning_roadmap.sh && bash scripts/acceptance/verify_founder_learning_today.sh && bash scripts/acceptance/verify_founder_learning_privacy.sh",
