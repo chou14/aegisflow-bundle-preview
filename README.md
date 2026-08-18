@@ -1,3 +1,5 @@
+
+
 # 20260419 Forge Bundle
 
 ## Public Preview Notice
@@ -58,7 +60,7 @@ Back up the codebase before use, and test in an isolated branch, worktree, or di
 ```bash
 cd /Users/easonchan/Desktop/harness文件/20260419/20260419-Forge-Bundle
 npm install
-AEGISFLOW_BUNDLE_MODE=1 npm start
+npm start
 ```
 
 打开：
